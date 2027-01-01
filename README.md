@@ -67,8 +67,8 @@ sequenceDiagram
   participant W as Virtax worker
   participant U as api.anthropic.com
   A->>G: CONNECT api.anthropic.com:443
-  G->>W: WhoIs(10.64.0.9)
-  W-->>G: machine mch_7
+  G->>W: WhoIs(source address)
+  W-->>G: machine ID
   Note over G: registered? not frozen? lease still good?
   G-->>A: 200, then TLS with a certificate for that host
   A->>G: POST /v1/messages, x-api-key: zerokeys-placeholder
@@ -244,9 +244,17 @@ after adding a credential.
 The log is JSON Lines at `/var/lib/virtax/services/host/zerokeys/data/audit.jsonl`. `zerokeys audit` reads it through the
 gateway.
 
-```json
-{"timestamp":"2027-01-01T12:00:00Z","machine_id":"mch_1","peer_ip":"10.64.0.9","method":"POST","host":"api.anthropic.com","path":"/v1/messages","decision":"allow","matched_rule":"allow-anthropic-messages","credential_injected":"anthropic","forensic_point_id":null,"event":"request"}
-```
+| Field | Contents |
+| --- | --- |
+| `timestamp` | UTC time of the event |
+| `event` | `request` or `freeze` |
+| `machine_id`, `peer_ip` | The VM that made the request |
+| `method`, `host`, `path` | The request, without its query string |
+| `decision` | `allow`, `deny` or `freeze` |
+| `matched_rule` | The policy rule that decided, `default_action`, or a built-in check such as `identity_expired` |
+| `credential_injected` | The credential's name, never its value |
+| `forensic_point_id` | The snapshot, on `freeze` events |
+| `reason` | Extra detail, when there is any |
 
 A violation writes two events: the blocked request, then an `"event":"freeze"` entry with the `forensic_point_id`. Query
 strings and credential values are not logged.
