@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please don't open a public issue. Use **Report a vulnerability** on the repository's Security tab, and include the
-version, the policy and the impact. A failing test against `tests/fake` is very helpful.
+version, the policy and the impact. A failing test in `tests/gateway.rs` is very helpful.
 
 Only the latest version on `main` is supported.
 

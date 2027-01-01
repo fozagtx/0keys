@@ -5,7 +5,6 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use async_trait::async_trait;
 use chrono::Utc;
 use tokio_stream::StreamExt;
 use virtax::{
@@ -15,7 +14,7 @@ use virtax::{
 
 use crate::audit::{AuditEvent, kept};
 use crate::broker::Secret;
-use crate::freeze::{Freezer, Frozen};
+use crate::freeze::Frozen;
 
 /// The one net of every sandbox. A fork's nets line up with its point's by name.
 pub const NET: &str = "eth0";
@@ -346,11 +345,8 @@ impl VirtaxCtrl {
     /// The pause comes first: a paused machine can be captured, and that way
     /// the agent runs nothing between its violation and its capture. Where the
     /// pause fails, it is captured running and then stopped.
-    pub async fn freeze_and_capture(
-        &self,
-        machine: &MachineId,
-        violation: &AuditEvent,
-    ) -> anyhow::Result<Frozen> {
+    pub async fn freeze_and_capture(&self, machine: &str, violation: &AuditEvent) -> anyhow::Result<Frozen> {
+        let machine: &MachineId = &machine.parse().context("the machine's id cannot be read")?;
         let handle = self.client.machine(machine);
         let paused = async {
             if handle.get().await?.phase == Phase::Paused {
@@ -390,14 +386,6 @@ impl VirtaxCtrl {
             }
         };
         Ok(Frozen { point_id: point.id.to_string(), warning })
-    }
-}
-
-#[async_trait]
-impl Freezer for VirtaxCtrl {
-    async fn freeze_and_capture(&self, machine: &str, violation: &AuditEvent) -> anyhow::Result<Frozen> {
-        let id: MachineId = machine.parse().context("the machine's id cannot be read")?;
-        VirtaxCtrl::freeze_and_capture(self, &id, violation).await
     }
 }
 

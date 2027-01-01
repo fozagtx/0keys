@@ -24,13 +24,18 @@ The README describes the [request path](README.md#request-path) and the [source 
 
 ## Tests
 
-Unit tests are at the bottom of each source file.
+There are no mocks. Tests run real code against real services.
 
-End-to-end tests are in `tests/end_to_end.rs`. They run the real binary, gateway and `curl` against `tests/fake`, which
-implements the Virtax API with its own protobuf types. A "VM" there is a local process with its own loopback address.
+- **Unit tests** are at the bottom of each source file.
+- **Gateway tests** are in `tests/gateway.rs`. They start the gateway with `policy.example.yaml` and call through it with
+  `curl`.
+- **The GitHub test** checks credential injection against the real GitHub API. CI runs it. To run it yourself, set
+  `GITHUB_TOKEN` and use `cargo test -- --include-ignored`.
+- **`scripts/demo.sh`** covers everything that needs a VM: `init`, `run`, `inspect`, network isolation, pausing and
+  capturing. It needs a real Virtax cluster.
 
-These tests can't verify Virtax's network isolation or live capture. If you change `src/virtax_ctrl.rs` or the Virtax
-version, run `scripts/demo.sh` on a real cluster and mention the result in your pull request.
+If you change `src/virtax_ctrl.rs`, `src/freeze.rs`, `src/commands/` or the Virtax version, run the demo and include its
+output in your pull request.
 
 ## Security rules
 

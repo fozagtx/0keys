@@ -2334,7 +2334,6 @@ name = "zerokeys"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "base64 0.23.1",
  "bytes",
  "chrono",
@@ -2369,8 +2368,6 @@ dependencies = [
  "tracing-subscriber",
  "virtax",
  "virtax-cluster-proto",
- "virtax-control-api",
- "virtax-machine",
  "webpki-roots",
  "x509-parser",
 ]
