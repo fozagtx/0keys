@@ -13,7 +13,7 @@ the real key. If an agent breaks the policy, the gateway blocks the request, pau
 inspection.
 
 ```sh
-zerokeys run --policy policy.yaml --name agent-1 -- claude -p "fix the failing test"
+zerokeys run --policy policy.yaml --name agent-1 -- <your agent> "fix the failing test"
 ```
 
 Everything in this repository was built during the Virtax Holiday Hackathon.
@@ -28,7 +28,7 @@ Everything in this repository was built during the Virtax Holiday Hackathon.
 flowchart LR
   subgraph server["Virtax server"]
     subgraph vm["microVM on its own network"]
-      agent["agent<br/>ANTHROPIC_API_KEY=zerokeys-placeholder"]
+      agent["agent<br/>MY_API_KEY=zerokeys-placeholder"]
     end
     subgraph gateway["0keys gateway, a Virtax host service"]
       who["identity<br/>WhoIs, registered, lease, not frozen"] --> policy["policy<br/>host, method, path"]
@@ -40,7 +40,7 @@ flowchart LR
     freeze --> point[("forensic point")]
   end
   agent -->|"TLS, 0keys CA"| who
-  broker -->|"TLS, public CAs"| api["api.anthropic.com<br/>api.github.com"]
+  broker -->|"TLS, public CAs"| api["any API you add"]
   agent -.-x|"blocked by Virtax"| net["internet, public DNS"]
 ```
 
@@ -65,16 +65,16 @@ sequenceDiagram
   participant A as Agent in the VM
   participant G as 0keys gateway
   participant W as Virtax worker
-  participant U as api.anthropic.com
-  A->>G: CONNECT api.anthropic.com:443
-  G->>W: WhoIs(10.64.0.9)
-  W-->>G: machine mch_7
+  participant U as Your API
+  A->>G: CONNECT api host:443
+  G->>W: WhoIs(source address)
+  W-->>G: machine ID
   Note over G: registered? not frozen? lease still good?
   G-->>A: 200, then TLS with a certificate for that host
-  A->>G: POST /v1/messages, x-api-key: zerokeys-placeholder
+  A->>G: request with zerokeys-placeholder
   Note over G: policy on host, method and path
   Note over G: placeholder replaced, audit event written
-  G->>U: POST /v1/messages, x-api-key: the real key
+  G->>U: request with the real key
   U-->>G: answer, streamed
   G-->>A: answer, streamed
 ```
@@ -148,8 +148,14 @@ Run these on the Virtax server.
 
 ```sh
 cargo build --release && sudo install target/release/zerokeys /usr/local/bin/
-cp policy.example.yaml policy.yaml
-export ANTHROPIC_API_KEY=... GITHUB_TOKEN=...   # only init needs these
+```
+
+Add the API your agent uses. Any API that takes its key in a header works. Give the name of the variable that holds your
+key, not the key itself:
+
+```sh
+export SERV_API_KEY=...
+zerokeys add https://inference-api.openserv.ai/v1 SERV_API_KEY
 ```
 
 Create the CA, secret store, network and VM template. The image needs `sh` and your agent, since a sandbox can only
@@ -170,7 +176,7 @@ virtax-install up cluster.toml
 Run something. Policy decisions are printed as they happen, and `-t` allocates a terminal.
 
 ```sh
-zerokeys run --policy policy.yaml --name agent-1 -- curl -sS https://api.github.com/user
+zerokeys run --policy policy.yaml --name agent-1 -- curl -sS https://inference-api.openserv.ai/v1/models
 zerokeys run --policy policy.yaml --name agent-2 -t -- bash
 ```
 
@@ -189,20 +195,24 @@ zerokeys inspect <point-id>
 `scripts/demo.sh` checks four things on a real cluster and exits with an error if any fails:
 
 1. `env` inside the VM shows no real keys.
-2. An allowed GitHub request succeeds with an injected key.
+2. An allowed request to a real API succeeds with an injected key.
 3. Direct connections that skip the gateway fail.
 4. `curl https://example.com/steal` is blocked, logged and freezes the VM.
 
+It takes the API to use: a URL that answers `GET` with 200 only when the key is valid, and the name of the variable with
+your key. This one uses [OpenServ](https://console.openserv.ai/docs), whose list of models is free:
+
 ```sh
-export VIRTAX_API=... VIRTAX_API_KEY=... GITHUB_TOKEN=...
-scripts/demo.sh   # first run: setup, then add the gateway to cluster.toml
-scripts/demo.sh   # second run: the four checks
+export VIRTAX_API=... VIRTAX_API_KEY=... SERV_API_KEY=...
+scripts/demo.sh https://inference-api.openserv.ai/v1/models SERV_API_KEY   # setup, then add the gateway to cluster.toml
+scripts/demo.sh https://inference-api.openserv.ai/v1/models SERV_API_KEY   # the four checks
 ```
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
+| `zerokeys add <url> <KEY_VARIABLE>` | Allow an API in the policy, with your own key |
 | `zerokeys init --image <image>` | Set up the CA, secrets, network and VM template |
 | `zerokeys run --name <name> -- <command>` | Run a command in a new sandbox |
 | `zerokeys audit [--machine <id>] [--follow] [--json]` | Show the audit log |
@@ -236,6 +246,19 @@ applies when nothing matches.
 - Keys are never sent over plain HTTP, and `inject_credential` can't be used with `host: "*"`.
 - Ambiguous paths such as `/a/%2e%2e/b` are never allowed.
 
+### Add any API
+
+```sh
+zerokeys add https://inference-api.openserv.ai/v1 SERV_API_KEY
+zerokeys add https://<host>/<path> MY_API_KEY --header x-api-key --methods POST
+```
+
+This allows the methods you give, `GET` and `POST` by default, on that path and everything below it. Keys go in
+`Authorization: Bearer` unless you give another `--header` or `--prefix`. Edit the policy to narrow it further.
+
+Then set the variable, run `zerokeys init` again and replace the gateway's entry in `cluster.toml`. In the sandbox, the
+variable holds a placeholder, so SDKs that read it work unchanged.
+
 Each `run` uses the policy it was given. The gateway only has the keys that were set when `init` ran, so run `init` again
 after adding a credential.
 
@@ -244,9 +267,17 @@ after adding a credential.
 The log is JSON Lines at `/var/lib/virtax/services/host/zerokeys/data/audit.jsonl`. `zerokeys audit` reads it through the
 gateway.
 
-```json
-{"timestamp":"2027-01-01T12:00:00Z","machine_id":"mch_1","peer_ip":"10.64.0.9","method":"POST","host":"api.anthropic.com","path":"/v1/messages","decision":"allow","matched_rule":"allow-anthropic-messages","credential_injected":"anthropic","forensic_point_id":null,"event":"request"}
-```
+| Field | Contents |
+| --- | --- |
+| `timestamp` | UTC time of the event |
+| `event` | `request` or `freeze` |
+| `machine_id`, `peer_ip` | The VM that made the request |
+| `method`, `host`, `path` | The request, without its query string |
+| `decision` | `allow`, `deny` or `freeze` |
+| `matched_rule` | The policy rule that decided, `default_action`, or a built-in check such as `identity_expired` |
+| `credential_injected` | The credential's name, never its value |
+| `forensic_point_id` | The snapshot, on `freeze` events |
+| `reason` | Extra detail, when there is any |
 
 A violation writes two events: the blocked request, then an `"event":"freeze"` entry with the `forensic_point_id`. Query
 strings and credential values are not logged.
@@ -256,8 +287,8 @@ strings and credential values are not logged.
 0keys has not had a security audit. See [SECURITY.md](SECURITY.md) for the threat model.
 
 - The gateway holds your Virtax API key so it can pause and capture VMs. Create a separate key for it.
-- Agents can still misuse what the policy allows, for example by pushing private code to a GitHub repository they can write
-  to. An upstream that echoes request headers would reveal the key.
+- Agents can still misuse what the policy allows, for example by putting private code in a prompt. An upstream that echoes
+  request headers would reveal the key.
 - DNS lookups are blocked by Virtax, so they don't appear in the audit log.
 - WebSockets and other protocol upgrades are not supported.
 - Programs that ship their own CA list will fail. The system store, OpenSSL, curl, Python `requests`, git and Node are
@@ -278,9 +309,9 @@ strings and credential values are not logged.
 
 ## Contributing
 
-`cargo test` needs Rust, a C compiler and `curl`. It runs the real gateway and calls through it with `curl`. CI also calls
-the real GitHub API to check that the key is injected. Nothing is mocked, so everything that involves a VM is only tested
-by `scripts/demo.sh`, on a real Virtax cluster.
+`cargo test` needs Rust, a C compiler and `curl`. It runs the real gateway and calls through it with `curl`. With
+`SERV_API_KEY` set, one more test calls the real OpenServ API to check that the key is injected. Nothing is mocked, so
+everything that involves a VM is only tested by `scripts/demo.sh`, on a real Virtax cluster.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to get started and [SECURITY.md](SECURITY.md) to report a vulnerability.
 

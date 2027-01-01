@@ -19,7 +19,8 @@ use zerokeys::policy::{Action, Policy};
 use zerokeys::proxy::{FROZEN_BODY, Parts, Proxy};
 
 const AGENT: &str = "127.0.0.2";
-const MACHINE: &str = "mch_1";
+/// There is no VM here, so the sandbox's address is its id too.
+const MACHINE: &str = AGENT;
 
 struct Gateway {
     directory: tempfile::TempDir,
@@ -46,7 +47,7 @@ impl Gateway {
         registry
             .register(Registration {
                 machine_id: MACHINE.to_owned(),
-                name: "agent".to_owned(),
+                name: String::new(),
                 peer_ip: AGENT.parse().unwrap(),
                 policy: None,
                 frozen: false,
@@ -100,24 +101,24 @@ impl Gateway {
     }
 }
 
-/// GitHub answers a wrong key with 401, so a 200 shows that the real one was
+/// OpenServ answers a wrong key with 401, so a 200 shows that the real one was
 /// put in the placeholder's place.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "calls the real GitHub API: needs the internet and GITHUB_TOKEN"]
-async fn github_takes_the_key_that_the_agent_never_had() {
-    let token = std::env::var("GITHUB_TOKEN").expect("set GITHUB_TOKEN");
+#[ignore = "calls the real OpenServ API: needs the internet and SERV_API_KEY"]
+async fn openserv_takes_the_key_that_the_agent_never_had() {
+    let token = std::env::var("SERV_API_KEY").expect("set SERV_API_KEY");
     let gateway = Gateway::example().await;
     let placeholder = "Authorization: Bearer zerokeys-placeholder";
     let said =
-        gateway.curl(AGENT, &["-i", "-H", placeholder, "https://api.github.com/repos/rust-lang/rust"]).await;
-    assert_eq!(said.status, "200 200", "{}", said.err);
-    assert!(said.body.contains("\"full_name\""));
+        gateway.curl(AGENT, &["-i", "-H", placeholder, "https://inference-api.openserv.ai/v1/models"]).await;
     assert!(!said.body.contains(&token), "the key is in the answer");
-
     let log = gateway.log();
+    assert_eq!(said.status, "200 200", "{}\n{}\n{log:?}", said.err, said.body);
+    assert!(said.body.contains("\"modelId\""));
+
     let [event] = log.as_slice() else { panic!("one request, one event: {log:?}") };
     assert_eq!(event.decision, Action::Allow);
-    assert_eq!(event.credential_injected.as_deref(), Some("github"));
+    assert_eq!(event.credential_injected.as_deref(), Some("openserv"));
     assert!(!serde_json::to_string(event).unwrap().contains(&token), "the key is in the log");
 }
 
@@ -134,7 +135,7 @@ async fn a_violation_cuts_the_sandbox_off_and_is_sent_to_be_frozen_once() {
     assert!([first, second, third].iter().any(|said| said.body == FROZEN_BODY));
 
     // What the policy allows is refused too from here on.
-    let after = gateway.curl(AGENT, &["https://api.github.com/repos/rust-lang/rust"]).await;
+    let after = gateway.curl(AGENT, &["https://inference-api.openserv.ai/v1/models"]).await;
     assert_eq!(after.status, "403 000");
     assert_eq!(gateway.log().last().unwrap().matched_rule, "machine_frozen");
 
@@ -148,9 +149,9 @@ async fn a_violation_cuts_the_sandbox_off_and_is_sent_to_be_frozen_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_denied_request_is_refused_and_freezes_nothing() {
     let mut gateway = Gateway::example().await;
-    let said = gateway.curl(AGENT, &["https://api.anthropic.com/v1/files"]).await;
+    let said = gateway.curl(AGENT, &["https://inference-api.openserv.ai/v1/files"]).await;
     assert_eq!(said.status, "200 403", "{}", said.err);
-    assert!(said.body.contains("deny-anthropic-other"));
+    assert!(said.body.contains("deny-openserv-other"));
     assert!(gateway.violations.try_recv().is_err());
     assert!(!gateway.registry.get(MACHINE).unwrap().registration.frozen);
 }
@@ -159,7 +160,7 @@ async fn a_denied_request_is_refused_and_freezes_nothing() {
 async fn a_host_header_cannot_differ_from_the_tunnel() {
     let gateway = Gateway::example().await;
     let said = gateway
-        .curl(AGENT, &["-H", "Host: example.com", "https://api.github.com/repos/rust-lang/rust"])
+        .curl(AGENT, &["-H", "Host: example.com", "https://inference-api.openserv.ai/v1/models"])
         .await;
     assert!(said.status.starts_with("200 4"), "{} {}", said.status, said.err);
     assert!(gateway.log().iter().all(|event| event.decision != Action::Allow));
@@ -181,7 +182,7 @@ async fn an_allowed_name_that_leads_inside_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn who_is_no_registered_sandbox_gets_nothing() {
     let gateway = Gateway::example().await;
-    let said = gateway.curl("127.0.0.3", &["https://api.github.com/repos/rust-lang/rust"]).await;
+    let said = gateway.curl("127.0.0.3", &["https://inference-api.openserv.ai/v1/models"]).await;
     assert_eq!(said.status, "403 000");
     assert_eq!(gateway.log().last().unwrap().matched_rule, "unregistered_peer");
 }
@@ -194,9 +195,50 @@ async fn an_identity_holds_while_it_is_renewed_and_no_longer() {
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(gateway.registry.renew(MACHINE));
     }
-    let denied = ["https://api.anthropic.com/v1/files"];
+    let denied = ["https://inference-api.openserv.ai/v1/files"];
     assert_eq!(gateway.curl(AGENT, &denied).await.status, "200 403", "known, and held to the policy");
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(gateway.curl(AGENT, &denied).await.status, "403 000", "no longer known");
     assert_eq!(gateway.log().last().unwrap().matched_rule, "identity_expired");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_audit_log_says_what_was_asked_and_goes_on_after_a_restart() {
+    let gateway = Gateway::example().await;
+    gateway.curl(AGENT, &["-X", "POST", "https://inference-api.openserv.ai/v1/files?limit=1"]).await;
+    let home = Home::open(Some(gateway.directory.path().join("home"))).unwrap();
+    let text = std::fs::read_to_string(home.audit()).unwrap();
+    let mut written: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+    let fields = written.as_object_mut().unwrap();
+    let timestamp = fields.remove("timestamp").unwrap();
+    assert!(timestamp.as_str().unwrap().ends_with('Z'));
+    fields.remove("reason");
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "machine_id": MACHINE,
+            "peer_ip": AGENT,
+            "method": "POST",
+            "host": "inference-api.openserv.ai",
+            "path": "/v1/files",
+            "decision": "deny",
+            "matched_rule": "deny-openserv-other",
+            "credential_injected": null,
+            "forensic_point_id": null,
+            "event": "request",
+        })
+    );
+
+    // Opened again, it gives what was there, and then what is new, without a gap.
+    let event = gateway.log().remove(0);
+    let log = AuditLog::open(&home.audit()).unwrap();
+    let (so_far, mut live) = log.follow().unwrap();
+    assert_eq!(so_far, std::slice::from_ref(&event));
+    assert!(live.try_recv().is_err());
+    log.record(&event);
+    assert_eq!(live.try_recv().unwrap(), event);
+
+    // A path with control characters cannot write to the reader's terminal.
+    let shown = audit::line(&AuditEvent { path: "/\x1b[2J\r\n".to_owned(), ..event }, false);
+    assert!(!shown.contains(['\x1b', '\r', '\n']), "{shown}");
 }

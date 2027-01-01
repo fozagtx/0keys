@@ -1,6 +1,7 @@
 //! What each subcommand does, one file for each. `main.rs` only reads the
 //! command line.
 
+mod add;
 mod audit;
 mod init;
 mod inspect;
@@ -8,6 +9,7 @@ mod proxy;
 mod run;
 mod service;
 
+pub use add::{Add, add};
 pub use audit::{Audit, audit};
 pub use init::{Init, init};
 pub use inspect::inspect;

@@ -690,7 +690,8 @@ mod tests {
 
     #[test]
     fn a_request_must_name_its_connections_host_and_no_other() {
-        let to = Destination { scheme: Scheme::Https, host: "api.github.com".to_owned(), port: 443 };
+        let to =
+            Destination { scheme: Scheme::Https, host: "inference-api.openserv.ai".to_owned(), port: 443 };
         let names = |uri: &str, hosts: &[&str]| {
             let mut headers = HeaderMap::new();
             for host in hosts {
@@ -698,13 +699,13 @@ mod tests {
             }
             names_only(&uri.parse().unwrap(), &headers, &to)
         };
-        assert!(names("/user", &["api.github.com"]));
-        assert!(names("/user", &["API.github.com:443"]));
-        assert!(names("https://api.github.com/user", &[]));
+        assert!(names("/user", &["inference-api.openserv.ai"]));
+        assert!(names("/user", &["Inference-API.openserv.ai:443"]));
+        assert!(names("https://inference-api.openserv.ai/user", &[]));
         assert!(!names("/user", &[]));
-        assert!(!names("/user", &["evil.test"]));
-        assert!(!names("/user", &["api.github.com:8443"]));
-        assert!(!names("/user", &["api.github.com", "evil.test"]));
-        assert!(!names("https://evil.test/user", &["api.github.com"]));
+        assert!(!names("/user", &["example.com"]));
+        assert!(!names("/user", &["inference-api.openserv.ai:8443"]));
+        assert!(!names("/user", &["inference-api.openserv.ai", "example.com"]));
+        assert!(!names("https://example.com/user", &["inference-api.openserv.ai"]));
     }
 }

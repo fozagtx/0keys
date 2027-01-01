@@ -241,10 +241,14 @@ impl Resolver {
 mod tests {
     use super::*;
 
-    fn registration(machine: &str, address: &str) -> Registration {
+    const ONE: &str = "127.0.0.2";
+    const OTHER: &str = "127.0.0.3";
+
+    /// A sandbox at this address. There is no VM here, so the address is its id too.
+    fn registration(address: &str) -> Registration {
         Registration {
-            machine_id: machine.to_owned(),
-            name: "agent".to_owned(),
+            machine_id: address.to_owned(),
+            name: String::new(),
             peer_ip: address.parse().unwrap(),
             policy: None,
             frozen: false,
@@ -257,19 +261,22 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("registry.json");
         let registry = Registry::open(path.clone()).unwrap();
-        registry.register(registration("mch_1", "10.64.0.5")).unwrap();
-        registry.freeze("mch_1");
+        registry.register(registration(ONE)).unwrap();
+        registry.freeze(ONE);
         let again = Registry::open(path).unwrap();
-        let found =
-            Resolver::Registry.sandbox("::ffff:10.64.0.5".parse().unwrap(), &again).await.unwrap().unwrap();
+        let found = Resolver::Registry
+            .sandbox(format!("::ffff:{ONE}").parse().unwrap(), &again)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(found.registration.frozen);
-        assert!(matches!(again.register(registration("mch_1", "10.64.0.5")), Err(RegisterError::Frozen)));
+        assert!(matches!(again.register(registration(ONE)), Err(RegisterError::Frozen)));
         assert!(matches!(
-            again.register(registration("mch_2", "10.64.0.5")),
+            again.register(Registration { machine_id: OTHER.to_owned(), ..registration(ONE) }),
             Err(RegisterError::AddressTaken(_))
         ));
-        assert!(!again.renew("mch_1"), "a frozen sandbox has no identity to renew");
-        let none = Resolver::Registry.sandbox("10.64.0.6".parse().unwrap(), &again).await;
+        assert!(!again.renew(ONE), "a frozen sandbox has no identity to renew");
+        let none = Resolver::Registry.sandbox(OTHER.parse().unwrap(), &again).await;
         assert!(none.unwrap().is_none());
     }
 
@@ -277,19 +284,19 @@ mod tests {
     fn simultaneous_violations_freeze_a_machine_once() {
         let directory = tempfile::tempdir().unwrap();
         let registry = Registry::open(directory.path().join("registry.json")).unwrap();
-        registry.register(registration("mch_1", "10.64.0.5")).unwrap();
-        registry.register(registration("mch_2", "10.64.0.6")).unwrap();
+        registry.register(registration(ONE)).unwrap();
+        registry.register(registration(OTHER)).unwrap();
         let first = std::thread::scope(|scope| {
             let calls: Vec<_> = (0..50)
                 .map(|at| {
-                    let machine = if at % 2 == 0 { "mch_1" } else { "mch_2" };
+                    let machine = if at % 2 == 0 { ONE } else { OTHER };
                     scope.spawn(|| registry.freeze(machine))
                 })
                 .collect();
             calls.into_iter().map(|call| u32::from(call.join().unwrap())).sum::<u32>()
         });
         assert_eq!(first, 2, "one for each machine");
-        assert!(!registry.freeze("mch_3"), "no such sandbox");
+        assert!(!registry.freeze("127.0.0.4"), "no such sandbox");
     }
 
     #[test]
@@ -298,13 +305,13 @@ mod tests {
         let mut registry = Registry::open(directory.path().join("registry.json")).unwrap();
         registry.lease = Duration::ZERO;
         // What the caller says of its lease counts for nothing.
-        let mut asked = registration("mch_1", "10.64.0.5");
+        let mut asked = registration(ONE);
         asked.lease_ends = Utc::now() + Duration::from_secs(3600);
         registry.register(asked).unwrap();
-        assert!(registry.get("mch_1").unwrap().expired());
+        assert!(registry.get(ONE).unwrap().expired());
         registry.lease = LEASE;
-        assert!(registry.renew("mch_1"));
-        assert!(!registry.get("mch_1").unwrap().expired());
-        assert!(!registry.renew("mch_2"));
+        assert!(registry.renew(ONE));
+        assert!(!registry.get(ONE).unwrap().expired());
+        assert!(!registry.renew(OTHER));
     }
 }

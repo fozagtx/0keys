@@ -270,6 +270,13 @@ fn pem_der(pem: &str) -> anyhow::Result<Vec<u8>> {
     Ok(der.to_vec())
 }
 
+/// A key as 0keys makes its own: new each time, and never one that is written down.
+#[cfg(test)]
+pub(crate) fn generated_key() -> String {
+    let directory = tempfile::tempdir().unwrap();
+    Home::open(Some(directory.path().join("home"))).unwrap().admin_token().unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -285,7 +292,7 @@ mod tests {
         assert_eq!(first.certificate_pem(), second.certificate_pem());
         let mode = fs::metadata(home.file("zerokeys-ca.key")).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        first.server_config("api.github.com").unwrap();
+        first.server_config("inference-api.openserv.ai").unwrap();
         first.server_config("10.0.0.1").unwrap();
     }
 

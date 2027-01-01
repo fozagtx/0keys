@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # Shows, on a running Virtax cluster, the four things 0keys promises.
 #
-#   export VIRTAX_API=... VIRTAX_API_KEY=... GITHUB_TOKEN=...
-#   scripts/demo.sh
+#   export VIRTAX_API=... VIRTAX_API_KEY=... MY_API_KEY=...
+#   scripts/demo.sh <url> MY_API_KEY
+#
+# It works with any API. The URL is one that answers GET with 200 only when the
+# key is valid. With OpenServ, whose list of models is free:
+#
+#   scripts/demo.sh https://inference-api.openserv.ai/v1/models SERV_API_KEY
+#
+# For a key that does not go in `Authorization: Bearer`, make a policy with
+# `zerokeys add --header ... --policy policy.yaml` and set POLICY=policy.yaml.
 #
 # Run it on the cluster's server, where the proxy's admin API can be reached.
 # The first run sets 0keys up and stops for the one step that is yours: adding
@@ -11,17 +19,22 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ZEROKEYS=${ZEROKEYS:-target/release/zerokeys}
-POLICY=${POLICY:-policy.example.yaml}
 # Small, and it has curl. Any image with sh and curl does.
 IMAGE=${IMAGE:-docker.io/library/buildpack-deps:bookworm-curl}
 KEPT=${ZEROKEYS_HOME:-$HOME/.zerokeys}
+POLICY=${POLICY:-$KEPT/demo-policy.yaml}
 
 if [[ -t 1 ]]; then bold=$'\e[1m' green=$'\e[32m' red=$'\e[31m' plain=$'\e[0m'; else bold='' green='' red='' plain=''; fi
 title() { printf '\n%s== %s%s\n' "$bold" "$*" "$plain"; }
 proven() { printf '%sPROVEN%s %s\n' "$green" "$plain" "$*"; }
 failed() { printf '%sFAILED%s %s\n' "$red" "$plain" "$*" >&2; exit 1; }
 
-for name in VIRTAX_API VIRTAX_API_KEY GITHUB_TOKEN; do
+[[ $# == 2 ]] || failed "give a URL and the name of the variable with its key, as in: $0 https://inference-api.openserv.ai/v1/models SERV_API_KEY"
+url=$1 variable=$2
+[[ $url =~ ^https://([A-Za-z0-9.-]+)[A-Za-z0-9./_-]*$ ]] || failed "the URL must start with https:// and have no query"
+host=${BASH_REMATCH[1]}
+[[ $variable =~ ^[A-Z][A-Z0-9_]*$ ]] || failed "give the name of the variable, in capitals, and not the key itself"
+for name in VIRTAX_API VIRTAX_API_KEY "$variable"; do
   [[ -n ${!name:-} ]] || failed "set $name first"
 done
 if [[ ! -x $ZEROKEYS ]]; then
@@ -30,11 +43,17 @@ if [[ ! -x $ZEROKEYS ]]; then
 fi
 
 if [[ ! -f $KEPT/state.json ]]; then
+  if [[ ! -f $POLICY ]]; then
+    title "Allowing $host in $POLICY"
+    "$ZEROKEYS" add "$url" "$variable" --policy "$POLICY"
+  fi
   title "Setting up: CA, locked-down network, warm template"
   "$ZEROKEYS" init --image "$IMAGE" --policy "$POLICY"
   printf '\nAdd the host service as said above, then run this again.\n'
   exit 0
 fi
+grep -qF -- "$variable" "$POLICY" ||
+  failed "$POLICY does not use $variable: add it with zerokeys add, run zerokeys init again and replace the host service"
 "$ZEROKEYS" audit --machine none >/dev/null ||
   failed "the proxy does not answer: is the host service in cluster.toml, and was virtax-install up run since?"
 
@@ -49,19 +68,20 @@ sandbox() {
 
 title "1. The VM holds no secrets"
 sandbox demo-env 'env | sort' || failed "the sandbox did not run"
-for name in VIRTAX_API_KEY GITHUB_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY; do
+for name in VIRTAX_API_KEY "$variable"; do
   value=${!name:-}
   if [[ -n $value ]] && grep -qF -- "$value" "$work/out"; then failed "$name is in the VM"; fi
 done
-grep -q '^GITHUB_TOKEN=zerokeys-placeholder$' "$work/out" || failed "the placeholder is missing"
+grep -q "^$variable=zerokeys-placeholder\$" "$work/out" || failed "the placeholder is missing"
 proven "every key in the VM's environment is a placeholder"
 
 title "2. An allowed request works: the key is added outside the VM"
-sandbox demo-allowed 'curl -sS -o /dev/null -w "GitHub says %{http_code}\n" -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user' ||
+sandbox demo-allowed "echo \"the VM's $variable is \$$variable\"; curl -sS -o /dev/null -w '$host says %{http_code}\n' '$url'" ||
   failed "the request failed"
-grep -q '^GitHub says 200$' "$work/out" || failed "GitHub did not take the key: is GITHUB_TOKEN a valid one?"
-grep -q 'credential=github' "$work/out" || failed "the audit feed does not show the injection"
-proven "GitHub knew the caller, and the VM only ever sent a placeholder"
+grep -qF "$host says 200" "$work/out" ||
+  failed "$host did not take the key: is $variable valid, and was it set when init ran?"
+grep -q 'credential=' "$work/out" || failed "the audit feed does not show the injection"
+proven "$host took the key, and the VM only ever had a placeholder"
 
 title "3. There is no way around the proxy"
 sandbox demo-direct '

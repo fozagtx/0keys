@@ -106,7 +106,6 @@ pub fn guest_environment(proxy: &str) -> BTreeMap<String, String> {
         ("NODE_EXTRA_CA_CERTS", CA_IN_GUEST),
         // Node's own fetch takes no notice of HTTPS_PROXY without this.
         ("NODE_USE_ENV_PROXY", "1"),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
         ("ZEROKEYS_SANDBOX", "1"),
     ] {
         env.insert(name.to_owned(), value.to_owned());
