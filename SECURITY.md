@@ -1,43 +1,40 @@
 # Security
 
-## Reporting
+## Reporting a vulnerability
 
-Do not open an issue for a way around the gateway or a leaked credential. Use **Report a vulnerability** on the
-repository's Security tab. Say which version, which policy, and what an agent could do with it. A failing test
-against `tests/fake` is the best report there is.
+Please don't open a public issue. Use **Report a vulnerability** on the repository's Security tab, and include the
+version, the policy and the impact. A failing test against `tests/fake` is very helpful.
 
-Only the newest version on `main` is supported.
+Only the latest version on `main` is supported.
 
-## What 0keys defends against
+## Threat model
 
-The agent, and everything that runs in its VM, is taken to be hostile. It may have root there.
+The agent and everything else in its VM are treated as hostile, including root in the guest.
 
-| It tries to | What stops it |
+| Attack | Mitigation |
 | --- | --- |
-| Read a key from its environment, disk or memory | No real key is ever in the VM |
-| Go around the gateway | The VM's egress is `Nothing`. This rests on Virtax |
-| Pass for another machine | The Virtax worker says who has an address, and not the caller |
-| Go on after its run has ended | Its identity is a lease of 2 minutes that only the runner can renew |
-| Reach another host through an allowed one | `Host` must match the `CONNECT`, and private addresses are refused after DNS |
-| Hide a path from the policy | A path that can be read in two ways is never allowed |
-| Register itself, or read the audit log | The admin API refuses every caller that is a machine, even with the token |
-| Write to your terminal through the log | Control characters are escaped |
-| Act on between its violation and its capture | It is cut off first, then paused, then captured |
+| Reading keys from the environment, disk or memory | Real keys are never in the VM |
+| Bypassing the gateway | VM egress is set to `Nothing`, enforced by Virtax |
+| Impersonating another VM | The Virtax worker identifies callers by address |
+| Keeping access after the run ends | The identity is a 2-minute lease that only the runner can renew |
+| Reaching another host through an allowed one | `Host` must match `CONNECT`, and private addresses are refused after DNS |
+| Disguising a path | Ambiguous paths are never allowed |
+| Calling the admin API from a VM | Rejected, even with a valid token |
+| Terminal injection through logged values | Control characters are escaped |
 
-## What it does not
+## Out of scope
 
-- **Misuse within the policy.** An agent can do all that its rules allow, and send what it knows wherever it may write.
-- **A hostile server or operator.** Root on the host, the Virtax control plane, and whoever holds `VIRTAX_API_KEY` or
-  the admin token are trusted.
-- **A break out of the microVM.** That is Virtax's and KVM's to prevent.
-- **An upstream that gives the key away.** One that repeats request headers in its answer shows them to the agent.
-- **Side channels** between VMs on one host.
+- Misuse of requests the policy allows
+- Attackers with root on the host, control of Virtax, the Virtax API key or the admin token
+- VM escapes in Virtax or KVM
+- Upstreams that echo credentials back in their responses
+- Side channels between VMs on the same host
 
-## Where the secrets are
+## Where secrets are stored
 
-| Secret | Where it is |
+| Secret | Location |
 | --- | --- |
-| Provider keys, Virtax API key | Virtax's secret store, and the gateway's memory |
-| The CA's private key, the admin token | The same, and `~/.zerokeys`, readable by its owner alone |
+| Provider keys, Virtax API key | Virtax secret store and gateway memory |
+| CA private key, admin token | The same, plus `~/.zerokeys` with owner-only permissions |
 
-The CA is trusted only inside sandboxes. Do not add it to any other machine.
+Only sandboxes trust the 0keys CA. Don't install it anywhere else.
