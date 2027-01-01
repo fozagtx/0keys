@@ -134,8 +134,8 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append("x-api-key", HeaderValue::from_static("placeholder"));
         headers.append("x-api-key", HeaderValue::from_static("another"));
-        headers.insert("authorization", HeaderValue::from_static("Bearer fake"));
-        headers.insert("x-custom-token", HeaderValue::from_static("fake"));
+        headers.insert("authorization", HeaderValue::from_static("Bearer zerokeys-placeholder"));
+        headers.insert("x-custom-token", HeaderValue::from_static("zerokeys-placeholder"));
         headers.insert("accept", HeaderValue::from_static("*/*"));
         headers
     }

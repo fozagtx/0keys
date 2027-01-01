@@ -16,10 +16,10 @@ use crate::admin;
 use crate::audit::{self, AuditLog};
 use crate::broker::{Broker, Secret};
 use crate::config::Home;
-use crate::freeze::FreezeController;
+use crate::freeze;
 use crate::identity::{Registry, Resolver};
 use crate::policy::Policy;
-use crate::proxy::{Parts, Proxy, Upstream};
+use crate::proxy::{Parts, Proxy};
 use crate::virtax_ctrl::VirtaxCtrl;
 
 /// What `proxy` is asked for.
@@ -70,8 +70,8 @@ pub async fn proxy(home: &Home, asked: Serve) -> anyhow::Result<()> {
     let virtax = VirtaxCtrl::from_env().await?;
     let registry = Arc::new(Registry::open(home.registry())?);
     let audit = Arc::new(AuditLog::open(&home.audit())?);
-    let freezer =
-        Arc::new(FreezeController::new(Arc::new(virtax.clone()), Arc::clone(&registry), Arc::clone(&audit)));
+    let (violations, to_freeze) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(freeze::serve(to_freeze, virtax.clone(), Arc::clone(&audit)));
     let token = Secret::new(home.admin_token()?);
     let broker = Broker::from_env();
     for (name, credential) in &policy.spec().credentials {
@@ -86,8 +86,7 @@ pub async fn proxy(home: &Home, asked: Serve) -> anyhow::Result<()> {
         registry: Arc::clone(&registry),
         resolver,
         audit: Arc::clone(&audit),
-        freezer,
-        upstream: Upstream::default(),
+        violations,
     })?;
 
     let (_, mut live) = audit.follow()?;

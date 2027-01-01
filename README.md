@@ -124,13 +124,13 @@ If a VM can't be paused, it is captured while running and then stopped.
 | [`src/identity.rs`](src/identity.rs) | `WhoIs` lookups, sandbox registry, leases |
 | [`src/policy.rs`](src/policy.rs) | Policy parsing, validation and matching |
 | [`src/broker.rs`](src/broker.rs) | Credential storage and injection |
-| [`src/freeze.rs`](src/freeze.rs) | Freeze deduplication and retries |
+| [`src/freeze.rs`](src/freeze.rs) | Pausing and capturing after a violation, with retries |
 | [`src/audit.rs`](src/audit.rs) | Audit log and live event feed |
 | [`src/admin.rs`](src/admin.rs) | API between the CLI and the gateway |
 | [`src/virtax_ctrl.rs`](src/virtax_ctrl.rs) | All Virtax SDK calls |
 | [`src/config.rs`](src/config.rs) | `~/.zerokeys`, CA and certificates |
 | [`src/commands/`](src/commands) | One file per subcommand |
-| [`tests/`](tests) | End-to-end tests and the fake Virtax cluster they use |
+| [`tests/`](tests) | Tests that call through the real gateway with `curl` |
 
 ## Requirements
 
@@ -278,8 +278,9 @@ strings and credential values are not logged.
 
 ## Contributing
 
-`cargo test` needs Rust, a C compiler and `curl`, but no KVM or Virtax cluster. The end-to-end tests run the real binary
-against a fake cluster, so they can't verify Virtax's network isolation. `scripts/demo.sh` covers that.
+`cargo test` needs Rust, a C compiler and `curl`. It runs the real gateway and calls through it with `curl`. CI also calls
+the real GitHub API to check that the key is injected. Nothing is mocked, so everything that involves a VM is only tested
+by `scripts/demo.sh`, on a real Virtax cluster.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to get started and [SECURITY.md](SECURITY.md) to report a vulnerability.
 

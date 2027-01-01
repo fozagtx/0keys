@@ -165,11 +165,12 @@ impl Registry {
         self.lock().values().find(|one| one.registration.peer_ip == address).cloned()
     }
 
-    /// Marks it frozen: from this call on the proxy lets nothing of it out.
-    pub fn freeze(&self, machine: &str) {
+    /// Marks it frozen: from this call on the proxy lets nothing of it out. Of
+    /// any number of calls for a machine, only the first gives `true`.
+    pub fn freeze(&self, machine: &str) -> bool {
         let mut sandboxes = self.lock();
         let Some(found) = sandboxes.get(machine).filter(|one| !one.registration.frozen) else {
-            return;
+            return false;
         };
         let mut registration = found.registration.clone();
         registration.frozen = true;
@@ -178,6 +179,7 @@ impl Registry {
         if let Err(error) = self.keep(&sandboxes) {
             tracing::error!(%error, "the registry could not be written");
         }
+        true
     }
 
     /// The ids of every machine registered.
@@ -269,6 +271,25 @@ mod tests {
         assert!(!again.renew("mch_1"), "a frozen sandbox has no identity to renew");
         let none = Resolver::Registry.sandbox("10.64.0.6".parse().unwrap(), &again).await;
         assert!(none.unwrap().is_none());
+    }
+
+    #[test]
+    fn simultaneous_violations_freeze_a_machine_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::open(directory.path().join("registry.json")).unwrap();
+        registry.register(registration("mch_1", "10.64.0.5")).unwrap();
+        registry.register(registration("mch_2", "10.64.0.6")).unwrap();
+        let first = std::thread::scope(|scope| {
+            let calls: Vec<_> = (0..50)
+                .map(|at| {
+                    let machine = if at % 2 == 0 { "mch_1" } else { "mch_2" };
+                    scope.spawn(|| registry.freeze(machine))
+                })
+                .collect();
+            calls.into_iter().map(|call| u32::from(call.join().unwrap())).sum::<u32>()
+        });
+        assert_eq!(first, 2, "one for each machine");
+        assert!(!registry.freeze("mch_3"), "no such sandbox");
     }
 
     #[test]

@@ -1,7 +1,6 @@
 //! The L7 proxy: it learns which machine calls, opens its HTTPS with leaves of
 //! the local CA, judges each request, adds the credential, and sends it on.
 
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -30,13 +29,13 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use rustls::{ClientConfig, RootCertStore};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio_rustls::LazyConfigAcceptor;
 use tower::Service;
 
 use crate::audit::{AuditEvent, AuditLog, Kind, kept};
 use crate::broker::Broker;
 use crate::config::Authority;
-use crate::freeze::FreezeController;
 use crate::identity::{Registry, Resolver, Sandbox};
 use crate::policy::{Action, Asked, Policy, Scheme, Verdict, normal_host};
 
@@ -52,15 +51,6 @@ pub type Body = UnsyncBoxBody<Bytes, BoxError>;
 const MOST_CONNECTIONS: usize = 256;
 const HANDSHAKE: Duration = Duration::from_secs(15);
 
-/// How the proxy reaches what it forwards to. The defaults are right outside tests.
-#[derive(Clone, Default)]
-pub struct Upstream {
-    /// Roots trusted beside the public ones.
-    pub extra_roots: Vec<rustls_pki_types::CertificateDer<'static>>,
-    /// Where a name is, in place of what DNS says.
-    pub addresses: HashMap<String, SocketAddr>,
-}
-
 /// The gateway.
 pub struct Proxy {
     pub policy: Policy,
@@ -69,7 +59,7 @@ pub struct Proxy {
     pub registry: Arc<Registry>,
     pub resolver: Resolver,
     pub audit: Arc<AuditLog>,
-    pub freezer: Arc<FreezeController>,
+    pub violations: UnboundedSender<AuditEvent>,
     upstream: Upstreams,
     connections: DashMap<IpAddr, usize>,
 }
@@ -82,8 +72,8 @@ pub struct Parts {
     pub registry: Arc<Registry>,
     pub resolver: Resolver,
     pub audit: Arc<AuditLog>,
-    pub freezer: Arc<FreezeController>,
-    pub upstream: Upstream,
+    /// Where the first violation of each machine goes, to have it frozen.
+    pub violations: UnboundedSender<AuditEvent>,
 }
 
 /// Where a request goes, as the connection it came on has settled it.
@@ -110,8 +100,8 @@ impl Proxy {
             registry: parts.registry,
             resolver: parts.resolver,
             audit: parts.audit,
-            freezer: parts.freezer,
-            upstream: Upstreams::new(parts.upstream)?,
+            violations: parts.violations,
+            upstream: Upstreams::new()?,
             connections: DashMap::new(),
         }))
     }
@@ -395,8 +385,12 @@ impl Proxy {
                 &format!("0keys: blocked by policy (rule {})", verdict.matched_rule),
             )),
             Action::Freeze => {
-                if let Some(machine) = &caller.machine {
-                    self.freezer.trigger(machine, event);
+                // Cut off here and now. Only the first violation of a machine is sent on.
+                if let Some(machine) = &caller.machine
+                    && self.registry.freeze(machine)
+                    && self.violations.send(event).is_err()
+                {
+                    tracing::error!(machine, "nothing is there to pause it: the sandbox stays cut off");
                 }
                 Some(json(StatusCode::FORBIDDEN, FROZEN_BODY.to_owned()))
             }
@@ -593,7 +587,6 @@ fn is_private(error: &hyper_util::client::legacy::Error) -> bool {
 #[derive(Clone)]
 struct Names {
     system: GaiResolver,
-    fixed: Arc<HashMap<String, SocketAddr>>,
     private: bool,
 }
 
@@ -607,14 +600,10 @@ impl Service<Name> for Names {
     }
 
     fn call(&mut self, name: Name) -> Self::Future {
-        let fixed = self.fixed.get(name.as_str()).copied();
-        let asked = fixed.is_none().then(|| self.system.call(name));
+        let asked = self.system.call(name);
         let private = self.private;
         Box::pin(async move {
-            let found: Vec<SocketAddr> = match asked {
-                Some(asked) => asked.await?.collect(),
-                None => fixed.into_iter().collect(),
-            };
+            let found: Vec<SocketAddr> = asked.await?.collect();
             let any = !found.is_empty();
             let may: Vec<SocketAddr> = found.into_iter().filter(|at| private || is_public(at.ip())).collect();
             if any && may.is_empty() {
@@ -633,22 +622,14 @@ struct Upstreams {
 }
 
 impl Upstreams {
-    fn new(given: Upstream) -> anyhow::Result<Self> {
-        let mut roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        for root in given.extra_roots {
-            roots.add(root)?;
-        }
+    fn new() -> anyhow::Result<Self> {
+        let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
         let tls = ClientConfig::builder_with_provider(Arc::new(crate::config::crypto()))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let fixed = Arc::new(given.addresses);
         let client = |private: bool| {
-            let mut http = HttpConnector::new_with_resolver(Names {
-                system: GaiResolver::new(),
-                fixed: Arc::clone(&fixed),
-                private,
-            });
+            let mut http = HttpConnector::new_with_resolver(Names { system: GaiResolver::new(), private });
             http.enforce_http(false);
             http.set_nodelay(true);
             http.set_connect_timeout(Some(Duration::from_secs(10)));

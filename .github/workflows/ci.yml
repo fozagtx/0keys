@@ -15,5 +15,8 @@ jobs:
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal -c clippy,rustfmt && rustup default "$RUST_VERSION"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      # The ignored test calls the real GitHub API with this job's own token.
+      - run: cargo test --locked -- --include-ignored
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: cargo build --release --locked
