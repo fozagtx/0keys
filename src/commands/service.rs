@@ -62,22 +62,25 @@ mod tests {
 
     #[test]
     fn the_host_services_entry_adds_to_a_cluster_file_and_reads_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = crate::config::Home::open(Some(directory.path().join("home"))).unwrap();
+        let authority = home.authority_or_new().unwrap();
         let service = service_toml(&Service {
             at: Ipv4Addr::new(10, 64, 255, 200),
             port: 8080,
             image: "ghcr.io/fozagtx/0keys:latest",
-            store: "sto_1",
+            store: "zerokeys",
             secrets: &["VIRTAX_API_KEY", "GITHUB_TOKEN"],
-            ca: "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n",
-            api: "203.0.113.10",
+            ca: authority.certificate_pem(),
+            api: "127.0.0.1",
             policy: &policy(),
         })
         .unwrap();
-        let before = "[cluster]\nat = \"203.0.113.10\"\n[cluster.worker]\noutside = \"eth0\"\n[[ingress]]\nname = \"ingress-0\"\n";
+        let before = "[cluster]\nat = \"127.0.0.1\"\n[cluster.worker]\n[[ingress]]\n";
         let file: toml::Table = toml::from_str(&format!("{before}{service}")).unwrap();
         let entry = &file["cluster"]["host_services"][0];
         assert_eq!(entry["at"].as_str(), Some("10.64.255.200"));
-        assert_eq!(entry["variables"]["GITHUB_TOKEN"]["store"].as_str(), Some("sto_1"));
+        assert_eq!(entry["variables"]["GITHUB_TOKEN"]["store"].as_str(), Some("zerokeys"));
         let config = serde_json::to_string(&entry["config"]).unwrap();
         let read: ServiceConfig = serde_json::from_str(&config).unwrap();
         assert_eq!(read.policy, policy());

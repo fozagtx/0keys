@@ -377,7 +377,7 @@ rules:
   - {{ name: read, host: api.github.com, methods: [GET], paths: ["/repos/*", /user], inject_credential: github, action: allow }}
   - {{ name: no-delete, host: api.github.com, methods: [DELETE], paths: ["/*"], action: freeze }}
   - {{ name: raw, host: "*.githubusercontent.com", methods: ["*"], paths: ["/*"], action: allow }}
-  - {{ name: odd-port, host: dev.test, ports: [8443], methods: [get], paths: ["/*"], action: allow }}
+  - {{ name: odd-port, host: cloudflare.com, ports: [8443], methods: [get], paths: ["/*"], action: allow }}
 "#
         );
         Policy::compile(PolicySpec::from_yaml(&text).unwrap()).unwrap()
@@ -402,7 +402,7 @@ rules:
         let allowed = (Action::Allow, "messages".to_owned());
         assert_eq!(ask(&policy, "POST", "https://api.anthropic.com/v1/messages"), allowed);
         assert_eq!(ask(&policy, "POST", "https://API.Anthropic.com./v1/messages"), allowed);
-        for other in ["api.anthropic.com.evil.test", "xapi.anthropic.com", "anthropic.com"] {
+        for other in ["api.anthropic.com.example.com", "xapi.anthropic.com", "anthropic.com"] {
             let url = format!("https://{other}/v1/messages");
             assert_eq!(ask(&policy, "POST", &url), (Action::Deny, DEFAULT_RULE.to_owned()));
         }
@@ -412,29 +412,29 @@ rules:
     fn a_wildcard_matches_below_the_name_and_not_the_name() {
         let policy = policy("deny");
         assert_eq!(ask(&policy, "GET", "https://raw.githubusercontent.com/a").0, Action::Allow);
-        assert_eq!(ask(&policy, "GET", "https://a.b.githubusercontent.com/a").0, Action::Allow);
+        assert_eq!(ask(&policy, "GET", "https://x.raw.githubusercontent.com/a").0, Action::Allow);
         assert_eq!(ask(&policy, "GET", "https://githubusercontent.com/a").0, Action::Deny);
-        assert_eq!(ask(&policy, "GET", "https://evilgithubusercontent.com/a").0, Action::Deny);
+        assert_eq!(ask(&policy, "GET", "https://xgithubusercontent.com/a").0, Action::Deny);
     }
 
     #[test]
     fn methods_and_paths_choose_the_first_rule_that_matches() {
         let policy = policy("deny");
-        assert_eq!(ask(&policy, "GET", "https://api.github.com/repos/a/b/issues").1, "read");
+        assert_eq!(ask(&policy, "GET", "https://api.github.com/repos/rust-lang/rust/issues").1, "read");
         assert_eq!(ask(&policy, "GET", "https://api.github.com/user").1, "read");
         assert_eq!(ask(&policy, "GET", "https://api.github.com/users").1, DEFAULT_RULE);
         assert_eq!(
-            ask(&policy, "DELETE", "https://api.github.com/repos/a/b"),
+            ask(&policy, "DELETE", "https://api.github.com/repos/rust-lang/rust"),
             (Action::Freeze, "no-delete".to_owned())
         );
-        assert_eq!(ask(&policy, "POST", "https://api.github.com/repos/a/b").1, DEFAULT_RULE);
+        assert_eq!(ask(&policy, "POST", "https://api.github.com/repos/rust-lang/rust").1, DEFAULT_RULE);
         assert_eq!(ask(&policy, "GET", "https://api.anthropic.com/v1/messages").1, DEFAULT_RULE);
     }
 
     #[test]
     fn the_default_action_decides_what_no_rule_matches() {
         for (word, action) in [("allow", Action::Allow), ("deny", Action::Deny), ("freeze", Action::Freeze)] {
-            let asked = ask(&policy(word), "POST", "https://evil.example.com/exfil");
+            let asked = ask(&policy(word), "POST", "https://example.com/steal");
             assert_eq!(asked, (action, DEFAULT_RULE.to_owned()));
         }
     }
@@ -460,15 +460,18 @@ rules:
         // `/%75ser` is `/user` to a server that decodes, and no rule's to one that does not.
         assert_eq!(ask(&frozen, "GET", "https://api.github.com/%75ser").1, "ambiguous_path");
         // An encoded slash that changes no verdict is fine: branch names and npm scopes have them.
-        assert_eq!(ask(&frozen, "GET", "https://api.github.com/repos/a/b/git/heads%2Fx").0, Action::Allow);
+        assert_eq!(
+            ask(&frozen, "GET", "https://api.github.com/repos/rust-lang/rust/git/heads%2Fx").0,
+            Action::Allow
+        );
     }
 
     #[test]
     fn ports_are_the_schemes_own_unless_said() {
         let policy = policy("deny");
         assert_eq!(ask(&policy, "POST", "https://api.anthropic.com:8443/v1/messages").0, Action::Deny);
-        assert_eq!(ask(&policy, "GET", "https://dev.test:8443/").0, Action::Allow);
-        assert_eq!(ask(&policy, "GET", "https://dev.test/").0, Action::Deny);
+        assert_eq!(ask(&policy, "GET", "https://cloudflare.com:8443/").0, Action::Allow);
+        assert_eq!(ask(&policy, "GET", "https://cloudflare.com/").0, Action::Deny);
     }
 
     #[test]
@@ -484,10 +487,10 @@ rules:
             PolicySpec::from_yaml(&text).and_then(Policy::compile).unwrap_err()
         };
         let rule = |rest: &str| format!("rules: [{{ name: a, methods: [GET], paths: [/], {rest} }}]");
-        wrong(&rule("host: a.test, action: allow, inject_credential: none"));
-        wrong(&rule("host: 'a.*.test', action: allow"));
-        wrong(&rule("host: 'a.test:80', action: allow"));
-        wrong(&rule("host: a.test, action: allow, typo: 1"));
+        wrong(&rule("host: example.com, action: allow, inject_credential: none"));
+        wrong(&rule("host: 'api.*.com', action: allow"));
+        wrong(&rule("host: 'example.com:80', action: allow"));
+        wrong(&rule("host: example.com, action: allow, typo: 1"));
         wrong("credentials: { a: { header: x-key, env: VIRTAX_API_KEY } }");
         wrong(
             "credentials: { a: { header: x-key, env: K } }\nrules: [{ name: a, host: '*', methods: [GET], paths: [/], inject_credential: a, action: allow }]",

@@ -19,7 +19,8 @@ use zerokeys::policy::{Action, Policy};
 use zerokeys::proxy::{FROZEN_BODY, Parts, Proxy};
 
 const AGENT: &str = "127.0.0.2";
-const MACHINE: &str = "mch_1";
+/// There is no VM here, so the sandbox's address is its id too.
+const MACHINE: &str = AGENT;
 
 struct Gateway {
     directory: tempfile::TempDir,
@@ -46,7 +47,7 @@ impl Gateway {
         registry
             .register(Registration {
                 machine_id: MACHINE.to_owned(),
-                name: "agent".to_owned(),
+                name: String::new(),
                 peer_ip: AGENT.parse().unwrap(),
                 policy: None,
                 frozen: false,
@@ -199,4 +200,45 @@ async fn an_identity_holds_while_it_is_renewed_and_no_longer() {
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(gateway.curl(AGENT, &denied).await.status, "403 000", "no longer known");
     assert_eq!(gateway.log().last().unwrap().matched_rule, "identity_expired");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_audit_log_says_what_was_asked_and_goes_on_after_a_restart() {
+    let gateway = Gateway::example().await;
+    gateway.curl(AGENT, &["-X", "POST", "https://api.anthropic.com/v1/files?limit=1"]).await;
+    let home = Home::open(Some(gateway.directory.path().join("home"))).unwrap();
+    let text = std::fs::read_to_string(home.audit()).unwrap();
+    let mut written: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+    let fields = written.as_object_mut().unwrap();
+    let timestamp = fields.remove("timestamp").unwrap();
+    assert!(timestamp.as_str().unwrap().ends_with('Z'));
+    fields.remove("reason");
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "machine_id": MACHINE,
+            "peer_ip": AGENT,
+            "method": "POST",
+            "host": "api.anthropic.com",
+            "path": "/v1/files",
+            "decision": "deny",
+            "matched_rule": "deny-anthropic-other",
+            "credential_injected": null,
+            "forensic_point_id": null,
+            "event": "request",
+        })
+    );
+
+    // Opened again, it gives what was there, and then what is new, without a gap.
+    let event = gateway.log().remove(0);
+    let log = AuditLog::open(&home.audit()).unwrap();
+    let (so_far, mut live) = log.follow().unwrap();
+    assert_eq!(so_far, std::slice::from_ref(&event));
+    assert!(live.try_recv().is_err());
+    log.record(&event);
+    assert_eq!(live.try_recv().unwrap(), event);
+
+    // A path with control characters cannot write to the reader's terminal.
+    let shown = audit::line(&AuditEvent { path: "/\x1b[2J\r\n".to_owned(), ..event }, false);
+    assert!(!shown.contains(['\x1b', '\r', '\n']), "{shown}");
 }

@@ -702,9 +702,9 @@ mod tests {
         assert!(names("/user", &["API.github.com:443"]));
         assert!(names("https://api.github.com/user", &[]));
         assert!(!names("/user", &[]));
-        assert!(!names("/user", &["evil.test"]));
+        assert!(!names("/user", &["example.com"]));
         assert!(!names("/user", &["api.github.com:8443"]));
-        assert!(!names("/user", &["api.github.com", "evil.test"]));
-        assert!(!names("https://evil.test/user", &["api.github.com"]));
+        assert!(!names("/user", &["api.github.com", "example.com"]));
+        assert!(!names("https://example.com/user", &["api.github.com"]));
     }
 }

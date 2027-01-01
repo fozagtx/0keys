@@ -106,69 +106,62 @@ impl Broker {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const REAL: &str = "sk-real-secret-value";
+    use crate::commands::PLACEHOLDER;
+    use crate::config::generated_key;
 
     fn specs() -> BTreeMap<String, CredentialSpec> {
-        let spec = |header: &str, prefix: &str, env: &str| CredentialSpec {
-            header: header.to_owned(),
-            prefix: prefix.to_owned(),
-            env: env.to_owned(),
-        };
-        BTreeMap::from([
-            ("anthropic".to_owned(), spec("x-api-key", "", "ANTHROPIC_API_KEY")),
-            ("openai".to_owned(), spec("Authorization", "Bearer ", "OPENAI_API_KEY")),
-            ("custom".to_owned(), spec("x-custom-token", "", "CUSTOM")),
-        ])
+        let example = concat!(env!("CARGO_MANIFEST_DIR"), "/policy.example.yaml");
+        crate::policy::PolicySpec::load(example.as_ref()).unwrap().credentials
     }
 
-    fn broker() -> Broker {
+    /// Anthropic's key is good, OpenAI's is missing, and GitHub's cannot be a header.
+    fn broker(key: &str) -> Broker {
         Broker::new([
-            ("ANTHROPIC_API_KEY".to_owned(), format!("{REAL}\n")),
+            ("ANTHROPIC_API_KEY".to_owned(), format!("{key}\n")),
             ("OPENAI_API_KEY".to_owned(), String::new()),
-            ("CUSTOM".to_owned(), "a\nb".to_owned()),
+            ("GITHUB_TOKEN".to_owned(), format!("{key}\n{key}")),
         ])
     }
 
     fn from_guest() -> HeaderMap {
         let mut headers = HeaderMap::new();
-        headers.append("x-api-key", HeaderValue::from_static("placeholder"));
-        headers.append("x-api-key", HeaderValue::from_static("another"));
-        headers.insert("authorization", HeaderValue::from_static("Bearer zerokeys-placeholder"));
-        headers.insert("x-custom-token", HeaderValue::from_static("zerokeys-placeholder"));
+        headers.append("x-api-key", HeaderValue::from_static(PLACEHOLDER));
+        headers.append("x-api-key", HeaderValue::from_static(PLACEHOLDER));
+        headers.insert("authorization", HeaderValue::from_static(PLACEHOLDER));
         headers.insert("accept", HeaderValue::from_static("*/*"));
         headers
     }
 
     #[test]
     fn the_guests_placeholders_are_replaced() {
+        let key = generated_key();
         let mut headers = from_guest();
-        broker().inject("anthropic", &specs(), &mut headers).unwrap();
+        broker(&key).inject("anthropic", &specs(), &mut headers).unwrap();
         let all: Vec<_> = headers.get_all("x-api-key").iter().collect();
-        assert_eq!(all, [REAL]);
+        assert_eq!(all, [key.as_str()]);
         assert!(!headers.contains_key("authorization"));
-        assert!(!headers.contains_key("x-custom-token"));
         assert_eq!(headers["accept"], "*/*");
     }
 
     #[test]
     fn a_missing_variable_is_a_failure_that_names_it_and_changes_nothing() {
         let mut headers = from_guest();
-        let failed = broker().inject("openai", &specs(), &mut headers).unwrap_err();
+        let failed = broker(&generated_key()).inject("openai", &specs(), &mut headers).unwrap_err();
         assert!(failed.to_string().contains("OPENAI_API_KEY"));
         assert_eq!(headers, from_guest());
     }
 
     #[test]
     fn nothing_the_broker_prints_holds_the_secret() {
-        let broker = broker();
+        let key = generated_key();
+        let broker = broker(&key);
         let mut headers = HeaderMap::new();
         broker.inject("anthropic", &specs(), &mut headers).unwrap();
         for printed in [format!("{broker:?}"), format!("{headers:?}")] {
-            assert!(!printed.contains(REAL), "{printed}");
+            assert!(!printed.contains(&key));
         }
-        let failed = broker.inject("custom", &specs(), &mut headers).unwrap_err();
-        assert_eq!(failed, BrokerError::Unsendable("custom".to_owned()));
-        assert!(!format!("{failed} {failed:?}").contains("a\nb"));
+        let failed = broker.inject("github", &specs(), &mut headers).unwrap_err();
+        assert_eq!(failed, BrokerError::Unsendable("github".to_owned()));
+        assert!(!format!("{failed} {failed:?}").contains(&key));
     }
 }
