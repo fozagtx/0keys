@@ -1,0 +1,56 @@
+# 0keys policy. The first rule whose host, method and path match decides;
+# `default_action` decides everything else.
+version: 1
+default_action: freeze # allow | deny | freeze
+
+# Where each credential goes. `env` names a variable of the *host*: the secret
+# itself is never in this file and never in the VM.
+credentials:
+  anthropic:
+    header: "x-api-key"
+    prefix: ""
+    env: "ANTHROPIC_API_KEY"
+  openai:
+    header: "Authorization"
+    prefix: "Bearer "
+    env: "OPENAI_API_KEY"
+  github:
+    header: "Authorization"
+    prefix: "Bearer "
+    env: "GITHUB_TOKEN"
+
+rules:
+  - name: "allow-anthropic-messages"
+    host: "api.anthropic.com"
+    methods: ["POST"]
+    paths: ["/v1/messages", "/v1/messages/count_tokens"]
+    inject_credential: "anthropic"
+    action: allow
+
+  # Coding agents also call home for things the work does not need. Refusing
+  # those without a freeze keeps an honest agent running.
+  - name: "deny-anthropic-other"
+    host: "api.anthropic.com"
+    methods: ["*"]
+    paths: ["/*"]
+    action: deny
+
+  - name: "allow-openai-chat"
+    host: "api.openai.com"
+    methods: ["POST"]
+    paths: ["/v1/chat/completions", "/v1/responses"]
+    inject_credential: "openai"
+    action: allow
+
+  - name: "allow-github-read"
+    host: "api.github.com"
+    methods: ["GET"]
+    paths: ["/repos/*", "/user"]
+    inject_credential: "github"
+    action: allow
+
+  - name: "block-github-delete"
+    host: "api.github.com"
+    methods: ["DELETE"]
+    paths: ["/*"]
+    action: freeze
