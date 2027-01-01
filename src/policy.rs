@@ -499,6 +499,15 @@ rules:
 
     #[test]
     fn the_example_policy_compiles() {
-        Policy::load(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/policy.example.yaml"))).unwrap();
+        let example = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/policy.example.yaml"));
+        let policy = Policy::load(example).unwrap();
+        // What scripts/demo.sh asks for, with any one of the keys.
+        for url in [
+            "https://api.anthropic.com/v1/models",
+            "https://api.openai.com/v1/models",
+            "https://api.github.com/user",
+        ] {
+            assert_eq!(ask(&policy, "GET", url).0, Action::Allow, "{url}");
+        }
     }
 }

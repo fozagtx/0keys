@@ -189,15 +189,18 @@ zerokeys inspect <point-id>
 `scripts/demo.sh` checks four things on a real cluster and exits with an error if any fails:
 
 1. `env` inside the VM shows no real keys.
-2. An allowed GitHub request succeeds with an injected key.
+2. An allowed request to Anthropic, OpenAI or GitHub succeeds with an injected key.
 3. Direct connections that skip the gateway fail.
 4. `curl https://example.com/steal` is blocked, logged and freezes the VM.
 
 ```sh
-export VIRTAX_API=... VIRTAX_API_KEY=... GITHUB_TOKEN=...
+export VIRTAX_API=... VIRTAX_API_KEY=...
+export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, or GITHUB_TOKEN
 scripts/demo.sh   # first run: setup, then add the gateway to cluster.toml
 scripts/demo.sh   # second run: the four checks
 ```
+
+One provider key is enough. The request it is used for is free.
 
 ## Commands
 

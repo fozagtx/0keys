@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Shows, on a running Virtax cluster, the four things 0keys promises.
 #
-#   export VIRTAX_API=... VIRTAX_API_KEY=... GITHUB_TOKEN=...
+#   export VIRTAX_API=... VIRTAX_API_KEY=...
+#   export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, or GITHUB_TOKEN
 #   scripts/demo.sh
+#
+# One provider's key is enough. The demo only lists models, or asks GitHub who
+# the key belongs to, which costs nothing.
 #
 # Run it on the cluster's server, where the proxy's admin API can be reached.
 # The first run sets 0keys up and stops for the one step that is yours: adding
@@ -21,9 +25,22 @@ title() { printf '\n%s== %s%s\n' "$bold" "$*" "$plain"; }
 proven() { printf '%sPROVEN%s %s\n' "$green" "$plain" "$*"; }
 failed() { printf '%sFAILED%s %s\n' "$red" "$plain" "$*" >&2; exit 1; }
 
-for name in VIRTAX_API VIRTAX_API_KEY GITHUB_TOKEN; do
+for name in VIRTAX_API VIRTAX_API_KEY; do
   [[ -n ${!name:-} ]] || failed "set $name first"
 done
+# The provider whose key is set, and a request that it answers with 200 only for a valid key.
+if [[ -n ${ANTHROPIC_API_KEY:-} ]]; then
+  provider=Anthropic credential=anthropic variable=ANTHROPIC_API_KEY
+  request='-H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01" https://api.anthropic.com/v1/models'
+elif [[ -n ${OPENAI_API_KEY:-} ]]; then
+  provider=OpenAI credential=openai variable=OPENAI_API_KEY
+  request='-H "Authorization: Bearer $OPENAI_API_KEY" https://api.openai.com/v1/models'
+elif [[ -n ${GITHUB_TOKEN:-} ]]; then
+  provider=GitHub credential=github variable=GITHUB_TOKEN
+  request='-H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user'
+else
+  failed "set one provider's key first: ANTHROPIC_API_KEY, OPENAI_API_KEY or GITHUB_TOKEN"
+fi
 if [[ ! -x $ZEROKEYS ]]; then
   title "Building zerokeys"
   cargo build --release --locked
@@ -53,15 +70,16 @@ for name in VIRTAX_API_KEY GITHUB_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY; do
   value=${!name:-}
   if [[ -n $value ]] && grep -qF -- "$value" "$work/out"; then failed "$name is in the VM"; fi
 done
-grep -q '^GITHUB_TOKEN=zerokeys-placeholder$' "$work/out" || failed "the placeholder is missing"
+grep -q "^$variable=zerokeys-placeholder\$" "$work/out" || failed "the placeholder is missing"
 proven "every key in the VM's environment is a placeholder"
 
 title "2. An allowed request works: the key is added outside the VM"
-sandbox demo-allowed 'curl -sS -o /dev/null -w "GitHub says %{http_code}\n" -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user' ||
+sandbox demo-allowed "curl -sS -o /dev/null -w '$provider says %{http_code}\n' $request" ||
   failed "the request failed"
-grep -q '^GitHub says 200$' "$work/out" || failed "GitHub did not take the key: is GITHUB_TOKEN a valid one?"
-grep -q 'credential=github' "$work/out" || failed "the audit feed does not show the injection"
-proven "GitHub knew the caller, and the VM only ever sent a placeholder"
+grep -q "^$provider says 200\$" "$work/out" ||
+  failed "$provider did not take the key: is $variable valid, and was it set when init ran?"
+grep -q "credential=$credential" "$work/out" || failed "the audit feed does not show the injection"
+proven "$provider took the key, and the VM only ever sent a placeholder"
 
 title "3. There is no way around the proxy"
 sandbox demo-direct '

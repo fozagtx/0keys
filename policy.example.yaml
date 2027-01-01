@@ -27,6 +27,14 @@ rules:
     inject_credential: "anthropic"
     action: allow
 
+  # Listing models is free, and needs a valid key all the same.
+  - name: "allow-anthropic-models"
+    host: "api.anthropic.com"
+    methods: ["GET"]
+    paths: ["/v1/models"]
+    inject_credential: "anthropic"
+    action: allow
+
   # Coding agents also call home for things the work does not need. Refusing
   # those without a freeze keeps an honest agent running.
   - name: "deny-anthropic-other"
@@ -39,6 +47,13 @@ rules:
     host: "api.openai.com"
     methods: ["POST"]
     paths: ["/v1/chat/completions", "/v1/responses"]
+    inject_credential: "openai"
+    action: allow
+
+  - name: "allow-openai-models"
+    host: "api.openai.com"
+    methods: ["GET"]
+    paths: ["/v1/models"]
     inject_credential: "openai"
     action: allow
 
