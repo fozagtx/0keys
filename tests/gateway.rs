@@ -111,11 +111,11 @@ async fn github_takes_the_key_that_the_agent_never_had() {
     let placeholder = "Authorization: Bearer zerokeys-placeholder";
     let said =
         gateway.curl(AGENT, &["-i", "-H", placeholder, "https://api.github.com/repos/rust-lang/rust"]).await;
-    assert_eq!(said.status, "200 200", "{}", said.err);
-    assert!(said.body.contains("\"full_name\""));
     assert!(!said.body.contains(&token), "the key is in the answer");
-
     let log = gateway.log();
+    assert_eq!(said.status, "200 200", "{}\n{}\n{log:?}", said.err, said.body);
+    assert!(said.body.contains("\"full_name\""));
+
     let [event] = log.as_slice() else { panic!("one request, one event: {log:?}") };
     assert_eq!(event.decision, Action::Allow);
     assert_eq!(event.credential_injected.as_deref(), Some("github"));
