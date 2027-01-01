@@ -19,7 +19,7 @@ zerokeys run --policy policy.yaml --name agent-1 -- <your agent> "fix the failin
 Everything in this repository was built during the Virtax Holiday Hackathon.
 
 [Architecture](#architecture) · [How it works](#how-it-works) · [Requirements](#requirements) ·
-[Quickstart](#quickstart) · [Commands](#commands) · [Policy](#policy) · [Audit log](#audit-log) ·
+[Set up Virtax](#set-up-virtax) · [Quickstart](#quickstart) · [Commands](#commands) · [Policy](#policy) · [Audit log](#audit-log) ·
 [Limitations](#limitations) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
 
 ## Architecture
@@ -135,16 +135,45 @@ If a VM can't be paused, it is captured while running and then stopped.
 ## Requirements
 
 - Linux with KVM and kernel 6.17 or newer
-- A single-node [Virtax](https://github.com/boxd-sh/virtax) cluster, its `cluster.toml` and `virtax-install`
-- `VIRTAX_API` and `VIRTAX_API_KEY`, as used by `vx`
+- [Virtax](https://github.com/boxd-sh/virtax) on that one server. See [Set up Virtax](#set-up-virtax)
+- A key for the API your agent uses. It is the only key you have to get yourself
 - Rust 1.100 and a C compiler to build, and `jq` for the commands `inspect` prints
 
 The published gateway image is x86-64 only. On arm64, build the `Dockerfile` and pass your image to `init` with
 `--proxy-image`. 0keys is built against version 0.1.29 of the `virtax` crate.
 
+## Set up Virtax
+
+Virtax is software that you install on a Linux server. It runs the microVMs, and 0keys runs on top of it. Follow
+[Try Virtax on one server](https://docs.virtax.dev/setup/install/one-server). 0keys is built for release 0.1.29, so set
+`version = "0.1.29"` in `cluster.toml`.
+
+**You don't sign up for a Virtax API key.** `virtax-install up` creates one on your server and saves it in
+`.virtax-state/api-key`, next to `cluster.toml`. 0keys uses it to start, pause and capture VMs. In the directory with
+`cluster.toml`, run:
+
+```sh
+export VIRTAX_API=<the server's IP address>
+export VIRTAX_API_KEY="$(cat .virtax-state/api-key)"
+vx node list
+```
+
+The worker should be `alive`. The sandboxes never get this key.
+
+A [boxd](https://boxd.sh) machine can be the server. A boxd API key is a different key: it manages the machines you rent,
+and 0keys doesn't use it. Two things to know on a boxd machine:
+
+- No SSH server runs inside it, and `virtax-install` connects over SSH. Install and start `openssh-server` first.
+- Docker is installed and drops forwarded traffic. Let the VMs' network through:
+
+  ```sh
+  sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
+  sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  ```
+
 ## Quickstart
 
-Run these on the Virtax server.
+Run these on the Virtax server, with `VIRTAX_API` and `VIRTAX_API_KEY` set as above.
 
 ```sh
 cargo build --release && sudo install target/release/zerokeys /usr/local/bin/
@@ -200,10 +229,11 @@ zerokeys inspect <point-id>
 4. `curl https://example.com/steal` is blocked, logged and freezes the VM.
 
 It takes the API to use: a URL that answers `GET` with 200 only when the key is valid, and the name of the variable with
-your key. This one uses [OpenServ](https://console.openserv.ai/docs), whose list of models is free:
+your key. This one uses [OpenServ](https://console.openserv.ai/docs), whose list of models is free. Set `VIRTAX_API` and
+`VIRTAX_API_KEY` as in [Set up Virtax](#set-up-virtax), then:
 
 ```sh
-export VIRTAX_API=... VIRTAX_API_KEY=... SERV_API_KEY=...
+export SERV_API_KEY=...
 scripts/demo.sh https://inference-api.openserv.ai/v1/models SERV_API_KEY   # setup, then add the gateway to cluster.toml
 scripts/demo.sh https://inference-api.openserv.ai/v1/models SERV_API_KEY   # the four checks
 ```
@@ -223,7 +253,7 @@ Use `--help` for all options.
 
 | Variable | Used by | Description |
 | --- | --- | --- |
-| `VIRTAX_API`, `VIRTAX_API_KEY` | all except `audit` | Virtax control API |
+| `VIRTAX_API`, `VIRTAX_API_KEY` | all except `add` and `audit` | Your server's address and the key `virtax-install` made. See [Set up Virtax](#set-up-virtax) |
 | The `env` names in your policy | `init` | Provider keys to put in the secret store |
 | `ZEROKEYS_HOME` | all | Data directory, default `~/.zerokeys` |
 | `ZEROKEYS_LOG` | all | Log filter, for example `zerokeys=debug` |
