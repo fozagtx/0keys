@@ -123,7 +123,7 @@ impl VirtaxCtrl {
     pub async fn from_env() -> anyhow::Result<Self> {
         let client = Client::from_env()
             .await
-            .context("cannot connect to Virtax: set VIRTAX_API and VIRTAX_API_KEY")?;
+            .context("cannot connect to Virtax: set VIRTAX_API to the server's IP address and VIRTAX_API_KEY to the key in .virtax-state/api-key, next to cluster.toml")?;
         Ok(Self::new(client))
     }
 

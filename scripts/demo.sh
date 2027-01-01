@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Shows, on a running Virtax cluster, the four things 0keys promises.
 #
-#   export VIRTAX_API=... VIRTAX_API_KEY=... MY_API_KEY=...
+#   export VIRTAX_API=<the server's IP address>
+#   export VIRTAX_API_KEY="$(cat .virtax-state/api-key)"   # made by virtax-install, next to cluster.toml
+#   export MY_API_KEY=...
 #   scripts/demo.sh <url> MY_API_KEY
 #
 # It works with any API. The URL is one that answers GET with 200 only when the
@@ -34,9 +36,10 @@ url=$1 variable=$2
 [[ $url =~ ^https://([A-Za-z0-9.-]+)[A-Za-z0-9./_-]*$ ]] || failed "the URL must start with https:// and have no query"
 host=${BASH_REMATCH[1]}
 [[ $variable =~ ^[A-Z][A-Z0-9_]*$ ]] || failed "give the name of the variable, in capitals, and not the key itself"
-for name in VIRTAX_API VIRTAX_API_KEY "$variable"; do
-  [[ -n ${!name:-} ]] || failed "set $name first"
-done
+[[ -n ${VIRTAX_API:-} ]] || failed "set VIRTAX_API to the server's IP address first"
+[[ -n ${VIRTAX_API_KEY:-} ]] ||
+  failed 'set VIRTAX_API_KEY first: virtax-install saved it in .virtax-state/api-key, next to cluster.toml'
+[[ -n ${!variable:-} ]] || failed "set $variable first"
 if [[ ! -x $ZEROKEYS ]]; then
   title "Building zerokeys"
   cargo build --release --locked

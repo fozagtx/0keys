@@ -29,9 +29,16 @@ pub async fn init(home: &Home, asked: Init) -> anyhow::Result<()> {
     let say = |text: &str| eprintln!("zerokeys: {text}");
     let policy = Policy::load(&asked.policy)?;
     let broker = Broker::from_env();
-    let api_key = broker.secret("VIRTAX_API_KEY").context("set VIRTAX_API_KEY")?.clone();
-    let service_api =
-        asked.service_api.or_else(|| std::env::var("VIRTAX_API").ok()).context("set VIRTAX_API")?;
+    let api_key = broker
+        .secret("VIRTAX_API_KEY")
+        .context(
+            "set VIRTAX_API_KEY: virtax-install saved it in .virtax-state/api-key, next to cluster.toml",
+        )?
+        .clone();
+    let service_api = asked
+        .service_api
+        .or_else(|| std::env::var("VIRTAX_API").ok())
+        .context("set VIRTAX_API to the server's IP address")?;
     let virtax = VirtaxCtrl::from_env().await?;
 
     let authority = home.authority_or_new()?;
