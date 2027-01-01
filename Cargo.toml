@@ -3,17 +3,11 @@ name = "zerokeys"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Credential-free AI coding agent sandbox, L7 policy proxy and forensic auto-freeze gateway on Virtax microVMs"
+description = "Runs AI coding agents in Virtax microVMs that hold no credentials, behind a policy gateway that does"
 license = "Apache-2.0"
 repository = "https://github.com/fozagtx/0keys"
-
-[lib]
-name = "zerokeys"
-path = "src/lib.rs"
-
-[[bin]]
-name = "zerokeys"
-path = "src/main.rs"
+keywords = ["sandbox", "microvm", "agents", "proxy", "secrets"]
+categories = ["command-line-utilities", "network-programming"]
 
 [dependencies]
 anyhow = "1.0.105"
@@ -55,7 +49,6 @@ webpki-roots = "1.0.12"
 x509-parser = "0.18"
 
 [dev-dependencies]
-prost-types = "0.14"
 tempfile = "3.27.0"
 tokio = { version = "1.55.1", features = ["full", "test-util"] }
 virtax-control-api = "=0.1.29"

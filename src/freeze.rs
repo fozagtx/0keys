@@ -18,6 +18,7 @@ pub struct Frozen {
     pub warning: Option<String>,
 }
 
+/// What can freeze a machine: Virtax, or a stand-in in tests.
 #[async_trait]
 pub trait Freezer: Send + Sync {
     /// Holds the machine still and takes a point of it.
@@ -26,6 +27,7 @@ pub trait Freezer: Send + Sync {
 
 const TRIES: u32 = 6;
 
+/// Freezes each machine once, however many violations it makes.
 pub struct FreezeController {
     freezer: Arc<dyn Freezer>,
     registry: Arc<Registry>,
@@ -35,6 +37,7 @@ pub struct FreezeController {
 }
 
 impl FreezeController {
+    /// Freezes through `freezer`, and tells of it in `audit`.
     pub fn new(freezer: Arc<dyn Freezer>, registry: Arc<Registry>, audit: Arc<AuditLog>) -> Self {
         Self { freezer, registry, audit, started: DashSet::new() }
     }

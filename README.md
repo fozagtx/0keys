@@ -1,5 +1,9 @@
 # 0keys
 
+[![ci](https://github.com/fozagtx/0keys/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fozagtx/0keys/actions/workflows/ci.yml)
+[![image](https://github.com/fozagtx/0keys/actions/workflows/image.yml/badge.svg?branch=main)](https://github.com/fozagtx/0keys/actions/workflows/image.yml)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 **Unattended remote agents hold zero raw credentials. Every external call goes through a gateway with a short-lived,
 scoped machine identity.**
 
@@ -20,6 +24,11 @@ zerokeys run --policy policy.yaml --name agent-1 -- claude -p "fix the failing t
 | **Short-lived** identity | An identity is a lease of 2 minutes that `zerokeys run` renews while it watches the agent. When `run` ends or dies, so does the identity | `an_identity_holds_while_the_agent_is_watched_and_no_longer` |
 | **Scoped** identity | It is good for the hosts, methods and paths of that sandbox's own policy, and nothing else | `policy::tests`, demo 2 and 4 |
 | **Machine** identity | The worker says which VM an address belongs to. The guest holds no token that could be stolen or replayed | `who_is_no_registered_sandbox_gets_nothing` |
+
+**Contents:** [Architecture](#architecture) · [Technical breakdown](#technical-breakdown) ·
+[What is new](#what-is-new) · [What you need](#what-you-need) · [Quickstart](#quickstart) · [Commands](#commands) ·
+[The policy](#the-policy) · [The audit log](#the-audit-log) · [Limits](#limits) ·
+[When something fails](#when-something-fails) · [Contributing](#contributing)
 
 ## Architecture
 
@@ -126,7 +135,9 @@ while the machine stays cut off. A machine that cannot be paused is captured run
 | [`src/audit.rs`](src/audit.rs) | `audit.jsonl` and the live feed |
 | [`src/admin.rs`](src/admin.rs) | The API between the CLI and the gateway |
 | [`src/virtax_ctrl.rs`](src/virtax_ctrl.rs) | Every call to Virtax: template, fork, exec, pause, capture |
-| [`src/commands.rs`](src/commands.rs) | `init`, `proxy`, `run`, `audit`, `inspect` |
+| [`src/config.rs`](src/config.rs) | `~/.zerokeys`, the CA and the certificates it signs |
+| [`src/commands/`](src/commands) | `init`, `proxy`, `run`, `audit`, `inspect`: one file for each |
+| [`tests/`](tests) | The end-to-end tests and the fake cluster they run on |
 
 It is one static Rust binary with no `unsafe` code of its own. The gateway is the same program, started as `zerokeys proxy`.
 
@@ -215,6 +226,25 @@ scripts/demo.sh     # sets up, and stops for step 2 above
 scripts/demo.sh     # the four proofs
 ```
 
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `zerokeys init --image <image>` | Makes the CA, the secret store, the network and the warm template. Writes the gateway's entry for `cluster.toml` |
+| `zerokeys run --name <name> -- <command>` | Runs a command in a fresh sandbox and shows what the policy decides |
+| `zerokeys audit [--machine <id>] [--follow] [--json]` | Shows the audit log |
+| `zerokeys inspect <point-id>` | Shows why a sandbox was frozen, and how to fork it |
+| `zerokeys proxy --listen <address>` | Serves the gateway. The Virtax worker starts this for you |
+
+`--help` on each lists its options.
+
+| Variable | Read by | What it is |
+| --- | --- | --- |
+| `VIRTAX_API`, `VIRTAX_API_KEY` | all but `audit` | The cluster, as for `vx` |
+| What `env:` names in the policy | `init` | The real keys, put into the secret store |
+| `ZEROKEYS_HOME` | all | Where 0keys keeps its files, in place of `~/.zerokeys` |
+| `ZEROKEYS_LOG` | all | What is logged to stderr, such as `zerokeys=debug` |
+
 ## The policy
 
 See [`policy.example.yaml`](policy.example.yaml). The first rule whose host, method and path match decides, and
@@ -245,7 +275,9 @@ One JSON object per line, in the service's own directory: `/var/lib/virtax/servi
 A violation makes two: the request, written before anything else happens, and then `"event":"freeze"` with the
 `forensic_point_id`. Query strings and credentials are never written.
 
-## What to know before you trust it
+## Limits
+
+0keys has not been audited. Know these before you trust it. [SECURITY.md](SECURITY.md) has the threat model.
 
 - **The gateway holds your Virtax API key**, as it pauses and captures machines. It is in the cluster's secret store and
   in the gateway's memory. Give `init` a key of its own rather than your personal one.
@@ -258,25 +290,23 @@ A violation makes two: the request, written before anything else happens, and th
 - **An identity is checked when a request starts.** An answer that is already streaming is let finish.
 - A forensic point holds the agent's memory. Nothing of yours is in it but what the agent was given to work on.
 
-### Where this differs from the first design
+## When something fails
 
-- The gateway is a **Virtax host service**. A guest cannot open a connection to a port on its own server, whatever its
-  egress rules, and that is the one exception. `zerokeys proxy --policy policy.yaml --listen <ip>:8080` still runs by hand.
-- **Each sandbox has its own network**, not a shared one, as machines on one Virtax network always reach each other.
-- A violating machine is **paused first and captured second**, so it runs nothing in between.
+| What you see | What to do |
+| --- | --- |
+| `the 0keys proxy does not answer` | Run it on the cluster's server. Check that the entry is in `cluster.toml` and that `virtax-install up` was run after. The gateway's log is `/var/lib/virtax/services/host/zerokeys/log` |
+| The gateway never starts | The image must be one the worker can fetch, and every secret the entry names must be in the store |
+| `credential ... is not set up on the host` | The key was not set when `init` ran. Set it, run `init` again, and replace the entry |
+| `the guest did not finish TLS` in the gateway's log | That program does not use the system's trust store. Give it `/usr/local/share/ca-certificates/zerokeys-ca.crt` |
+| `403` with `identity_expired` in the log | The `zerokeys run` that started the sandbox is gone |
+| An honest agent is frozen | `zerokeys audit` shows the request. Add a rule for it: `allow` if it needs it, `deny` if it does not |
 
-## Tests
+## Contributing
 
-```sh
-cargo test
-```
-
-Unit tests cover the policy, the broker, the audit log, identity and freezing. The end-to-end tests run the real binary,
-the real gateway and real `curl`s against a fake cluster made of Virtax's own wire types (`tests/fake`). They show that
-keys are added, that nothing leaks into outputs or logs, that an identity ends when nobody renews it, and that a freeze
-is one pause and one capture, in that order.
-They cannot show Virtax's isolation: that is what `scripts/demo.sh` is for.
+`cargo test` needs only Rust, a C compiler and `curl`: the tests bring their own cluster.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how the tests are built, what they cannot show, and what a change needs. Report a
+way around the gateway as [SECURITY.md](SECURITY.md) says, and not in an issue.
 
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE)

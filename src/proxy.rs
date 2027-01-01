@@ -40,9 +40,11 @@ use crate::freeze::FreezeController;
 use crate::identity::{Registry, Resolver, Sandbox};
 use crate::policy::{Action, Asked, Policy, Scheme, Verdict, normal_host};
 
+/// What a guest is told once it is frozen.
 pub const FROZEN_BODY: &str = r#"{"error":"0keys: policy violation — sandbox frozen"}"#;
 
 type BoxError = Box<dyn StdError + Send + Sync>;
+/// The body of every answer.
 pub type Body = UnsyncBoxBody<Bytes, BoxError>;
 
 /// The most connections one peer has open at once, so that one sandbox cannot
@@ -59,6 +61,7 @@ pub struct Upstream {
     pub addresses: HashMap<String, SocketAddr>,
 }
 
+/// The gateway.
 pub struct Proxy {
     pub policy: Policy,
     pub broker: Broker,
@@ -71,6 +74,7 @@ pub struct Proxy {
     connections: DashMap<IpAddr, usize>,
 }
 
+/// What a gateway is put together from.
 pub struct Parts {
     pub policy: Policy,
     pub broker: Broker,
@@ -97,6 +101,7 @@ struct Caller {
 }
 
 impl Proxy {
+    /// Puts the gateway together.
     pub fn new(parts: Parts) -> anyhow::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             policy: parts.policy,

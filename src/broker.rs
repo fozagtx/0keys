@@ -14,6 +14,7 @@ use crate::policy::CredentialSpec;
 pub struct Secret(String);
 
 impl Secret {
+    /// Holds a value as a secret from here on.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
@@ -30,6 +31,7 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// Why a credential was not added. None of these holds its value.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum BrokerError {
     #[error("the policy has no credential {0:?}")]
@@ -55,6 +57,7 @@ impl Broker {
         )
     }
 
+    /// Holds these variables, but for the empty ones.
     pub fn new(variables: impl IntoIterator<Item = (String, String)>) -> Self {
         let secrets = variables
             .into_iter()

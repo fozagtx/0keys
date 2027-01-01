@@ -17,6 +17,7 @@ use crate::policy::Action;
 /// The longest host or path that is kept, so that a guest cannot fill the log.
 const LONGEST: usize = 2048;
 
+/// What an event tells of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -27,6 +28,7 @@ pub enum Kind {
     Freeze,
 }
 
+/// One line of the audit log. Its fields are in the order they are written in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditEvent {
     #[serde(serialize_with = "seconds")]
@@ -62,6 +64,7 @@ struct Inner {
     length: u64,
 }
 
+/// The log: a file that only grows, and those who follow it.
 pub struct AuditLog {
     path: PathBuf,
     inner: Mutex<Inner>,
@@ -69,6 +72,7 @@ pub struct AuditLog {
 }
 
 impl AuditLog {
+    /// Opens the log to add to it, and makes it when it is not there.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let file = OpenOptions::new()
             .create(true)

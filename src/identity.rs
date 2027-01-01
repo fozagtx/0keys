@@ -42,6 +42,7 @@ pub struct Registration {
     pub lease_ends: DateTime<Utc>,
 }
 
+/// A registered sandbox, its policy ready to judge by.
 #[derive(Debug)]
 pub struct Sandbox {
     pub registration: Registration,
@@ -49,11 +50,13 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
+    /// Whether its lease has ended.
     pub fn expired(&self) -> bool {
         self.registration.lease_ends <= Utc::now()
     }
 }
 
+/// Why a sandbox was not registered.
 #[derive(Debug, thiserror::Error)]
 pub enum RegisterError {
     #[error("this machine is frozen: it stays so until it is taken out of the registry")]
@@ -70,11 +73,13 @@ pub enum RegisterError {
 /// again still knows them, and still refuses the frozen ones.
 pub struct Registry {
     path: PathBuf,
+    /// How long each registration and renewal lasts: [`LEASE`], outside tests.
     pub lease: Duration,
     sandboxes: Mutex<BTreeMap<String, Arc<Sandbox>>>,
 }
 
 impl Registry {
+    /// Reads the sandboxes kept in this file.
     pub fn open(path: PathBuf) -> anyhow::Result<Self> {
         let kept: Vec<Registration> = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -99,6 +104,7 @@ impl Registry {
         crate::config::write_private(&self.path, &serde_json::to_vec_pretty(&all)?)
     }
 
+    /// Gives a machine its identity. A frozen one is refused.
     pub fn register(&self, mut registration: Registration) -> Result<(), RegisterError> {
         let policy =
             registration.policy.clone().map(Policy::compile).transpose().map_err(RegisterError::Policy)?;
@@ -139,6 +145,7 @@ impl Registry {
         true
     }
 
+    /// Ends a machine's identity: says whether it had one.
     pub fn remove(&self, machine: &str) -> bool {
         let mut sandboxes = self.lock();
         let removed = sandboxes.remove(machine).is_some();
@@ -148,10 +155,12 @@ impl Registry {
         removed
     }
 
+    /// The sandbox of this machine.
     pub fn get(&self, machine: &str) -> Option<Arc<Sandbox>> {
         self.lock().get(machine).cloned()
     }
 
+    /// The sandbox registered with this address.
     pub fn by_address(&self, address: IpAddr) -> Option<Arc<Sandbox>> {
         self.lock().values().find(|one| one.registration.peer_ip == address).cloned()
     }
@@ -171,6 +180,7 @@ impl Registry {
         }
     }
 
+    /// The ids of every machine registered.
     pub fn machines(&self) -> HashSet<String> {
         self.lock().keys().cloned().collect()
     }
@@ -186,6 +196,7 @@ pub enum Resolver {
 }
 
 impl Resolver {
+    /// Asks the worker that listens on this socket.
     pub fn worker(socket: PathBuf) -> anyhow::Result<Self> {
         let channel = Endpoint::try_from("http://worker.invalid")?
             .timeout(std::time::Duration::from_secs(5))

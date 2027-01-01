@@ -41,6 +41,7 @@ grep -qF -- "$mark" "$bundle" 2>/dev/null || cat "$ca" >> "$bundle"
 grep -qF -- "$mark" "$bundle"
 "#;
 
+/// 0keys' hold on the cluster.
 #[derive(Clone)]
 pub struct VirtaxCtrl {
     client: Client,
@@ -54,6 +55,7 @@ pub struct Forked {
     pub network: NetworkId,
 }
 
+/// What a template is made from.
 pub struct Template<'a> {
     pub image: &'a str,
     pub cpus: u32,
@@ -114,6 +116,7 @@ pub fn guest_environment(proxy: &str) -> BTreeMap<String, String> {
 }
 
 impl VirtaxCtrl {
+    /// Works through this client.
     pub fn new(client: Client) -> Self {
         Self { client }
     }
@@ -275,6 +278,7 @@ impl VirtaxCtrl {
         }
     }
 
+    /// Runs a command in the machine, and gives what it writes.
     pub async fn exec<T>(
         &self,
         machine: &MachineId,
@@ -310,6 +314,7 @@ impl VirtaxCtrl {
         Ok(machines.into_iter().map(|machine| machine.id.to_string()).collect())
     }
 
+    /// A point, by its id.
     pub async fn point(&self, id: &PointId) -> anyhow::Result<Point> {
         Ok(self.client.points().get(id).await?)
     }

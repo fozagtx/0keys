@@ -2349,7 +2349,6 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "percent-encoding",
- "prost-types",
  "rcgen",
  "rustls",
  "rustls-pki-types",

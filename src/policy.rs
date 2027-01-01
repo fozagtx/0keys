@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 /// The `matched_rule` of a request that no rule matched.
 pub const DEFAULT_RULE: &str = "default_action";
 
+/// What is done with a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
@@ -30,6 +31,7 @@ pub struct CredentialSpec {
     pub env: String,
 }
 
+/// One rule of `policy.yaml`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleSpec {
@@ -52,6 +54,7 @@ pub struct RuleSpec {
     pub action: Action,
 }
 
+/// `policy.yaml` as it is written. [`Policy`] is what judges by it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicySpec {
@@ -64,10 +67,12 @@ pub struct PolicySpec {
 }
 
 impl PolicySpec {
+    /// Reads a policy from YAML. A field it does not know is an error.
     pub fn from_yaml(text: &str) -> anyhow::Result<Self> {
         serde_yaml_ng::from_str(text).context("the policy is not valid")
     }
 
+    /// Reads a policy from a file.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read the policy {}", path.display()))?;
@@ -124,6 +129,7 @@ struct Rule {
     action: Action,
 }
 
+/// How a request is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
     Http,
@@ -131,6 +137,7 @@ pub enum Scheme {
 }
 
 impl Scheme {
+    /// The port a URL of it leads to when it names none.
     pub fn port(self) -> u16 {
         match self {
             Self::Http => 80,
@@ -138,6 +145,7 @@ impl Scheme {
         }
     }
 
+    /// The word a URL starts with.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Http => "http",
@@ -157,6 +165,7 @@ pub struct Asked<'a> {
     pub path: &'a str,
 }
 
+/// A policy ready to judge by: checked, with its globs compiled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub action: Action,
@@ -175,6 +184,7 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// Checks a policy and makes it ready. What could not hold is refused here.
     pub fn compile(spec: PolicySpec) -> anyhow::Result<Self> {
         if spec.version != 1 {
             bail!("policy version {} is not known: use 1", spec.version);
@@ -204,10 +214,12 @@ impl Policy {
         Ok(Self { spec, rules })
     }
 
+    /// Reads and checks a policy file.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         Self::compile(PolicySpec::load(path)?).with_context(|| format!("in {}", path.display()))
     }
 
+    /// The policy as it was written.
     pub fn spec(&self) -> &PolicySpec {
         &self.spec
     }

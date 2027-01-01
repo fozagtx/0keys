@@ -29,6 +29,7 @@ use crate::proxy::{Body, Proxy, json, refused};
 
 const MOST_BODY: usize = 1 << 20;
 
+/// Serves the admin API until the listener is dropped.
 pub async fn serve(proxy: Arc<Proxy>, token: Secret, listener: TcpListener) {
     let token = Arc::new(token);
     loop {
@@ -193,6 +194,7 @@ pub struct Admin {
 }
 
 impl Admin {
+    /// Speaks to the API at this URL, with this token.
     pub fn new(at: String, token: String) -> Self {
         let mut http = hyper_util::client::legacy::connect::HttpConnector::new();
         http.set_connect_timeout(Some(Duration::from_secs(5)));
@@ -227,11 +229,13 @@ impl Admin {
         Ok(Duration::from_millis(lease.lease_ms))
     }
 
+    /// Has the sandbox's identity hold for another lease.
     pub async fn renew(&self, machine: &str) -> anyhow::Result<()> {
         self.call(Method::PUT, &format!("/v1/leases/{machine}"), Vec::new()).await?;
         Ok(())
     }
 
+    /// Ends the sandbox's identity.
     pub async fn unregister(&self, machine: &str) -> anyhow::Result<()> {
         self.call(Method::DELETE, &format!("/v1/machines/{machine}"), Vec::new()).await?;
         Ok(())

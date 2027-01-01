@@ -18,9 +18,11 @@ use rustls::ServerConfig;
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
 
+/// The port guests reach the proxy at. The admin API has the one after it.
 pub const PROXY_PORT: u16 = 8080;
 /// An address of the machines' block that Virtax then never gives a machine.
 pub const SERVICE_ADDRESS: &str = "10.64.255.200";
+/// The image a worker runs the proxy from.
 pub const PROXY_IMAGE: &str = "ghcr.io/fozagtx/0keys:latest";
 
 /// The cryptography of both sides of the proxy. `ring` is marked deprecated for
@@ -37,6 +39,7 @@ pub(crate) fn crypto() -> rustls::crypto::CryptoProvider {
 pub struct Home(PathBuf);
 
 impl Home {
+    /// Finds the directory, and makes it for its owner alone.
     pub fn open(given: Option<PathBuf>) -> anyhow::Result<Self> {
         let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         let path = given
@@ -52,18 +55,22 @@ impl Home {
         Ok(Self(path))
     }
 
+    /// A file of this name in the directory.
     pub fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 
+    /// Where the audit log is.
     pub fn audit(&self) -> PathBuf {
         self.file("audit.jsonl")
     }
 
+    /// Where the proxy keeps its sandboxes.
     pub fn registry(&self) -> PathBuf {
         self.file("registry.json")
     }
 
+    /// What `init` made. Fails when it has not been run.
     pub fn state(&self) -> anyhow::Result<State> {
         let path = self.file("state.json");
         let text = fs::read(&path)
@@ -71,6 +78,7 @@ impl Home {
         Ok(serde_json::from_slice(&text)?)
     }
 
+    /// Keeps what `init` made.
     pub fn keep_state(&self, state: &State) -> anyhow::Result<()> {
         write_private(&self.file("state.json"), &serde_json::to_vec_pretty(state)?)
     }
@@ -138,6 +146,7 @@ pub struct State {
 }
 
 impl State {
+    /// The URL of the proxy's admin API.
     pub fn admin(&self) -> String {
         format!("http://{}:{}", self.service_address, self.proxy_port + 1)
     }
@@ -190,6 +199,7 @@ pub struct Authority {
 }
 
 impl Authority {
+    /// Reads a CA, and refuses a key that is not the certificate's.
     pub fn from_pem(certificate: &str, key: &str) -> anyhow::Result<Self> {
         let signing = KeyPair::from_pem(key).context("the CA's key cannot be read")?;
         let public = signing.subject_public_key_info();
@@ -208,10 +218,12 @@ impl Authority {
         })
     }
 
+    /// The certificate guests are to trust.
     pub fn certificate_pem(&self) -> &str {
         &self.certificate_pem
     }
 
+    /// The private key. It goes into the secret store and nowhere else.
     pub fn key_pem(&self) -> &str {
         &self.key_pem
     }
