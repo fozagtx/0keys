@@ -224,6 +224,12 @@ impl Policy {
         &self.spec
     }
 
+    /// Whether a rule is about this host, and not simply about every host.
+    pub fn names(&self, host: &str) -> bool {
+        let host = normal_host(host);
+        self.rules.iter().any(|rule| !matches!(rule.host, HostPattern::Any) && rule.host.matches(&host))
+    }
+
     /// The first rule that matches decides; `default_action` when none does.
     pub fn evaluate(&self, asked: Asked<'_>) -> Verdict {
         let host = normal_host(asked.host);
@@ -373,7 +379,7 @@ default_action: {default}
 credentials:
   openserv: {{ header: Authorization, prefix: "Bearer ", env: SERV_API_KEY }}
 rules:
-  - {{ name: messages, host: api.anthropic.com, methods: [POST], paths: [/v1/messages], action: allow }}
+  - {{ name: messages, host: inference-api.openserv.ai, methods: [POST], paths: [/v1/messages], action: allow }}
   - {{ name: read, host: inference-api.openserv.ai, methods: [GET], paths: ["/v1/*", /models], inject_credential: openserv, action: allow }}
   - {{ name: no-delete, host: inference-api.openserv.ai, methods: [DELETE], paths: ["/*"], action: freeze }}
   - {{ name: wikipedia, host: "*.wikipedia.org", methods: ["*"], paths: ["/*"], action: allow }}
@@ -400,9 +406,9 @@ rules:
     fn an_exact_host_matches_in_any_case_and_nothing_else() {
         let policy = policy("deny");
         let allowed = (Action::Allow, "messages".to_owned());
-        assert_eq!(ask(&policy, "POST", "https://api.anthropic.com/v1/messages"), allowed);
-        assert_eq!(ask(&policy, "POST", "https://API.Anthropic.com./v1/messages"), allowed);
-        for other in ["api.anthropic.com.example.com", "xapi.anthropic.com", "anthropic.com"] {
+        assert_eq!(ask(&policy, "POST", "https://inference-api.openserv.ai/v1/messages"), allowed);
+        assert_eq!(ask(&policy, "POST", "https://Inference-API.openserv.ai./v1/messages"), allowed);
+        for other in ["inference-api.openserv.ai.example.com", "xinference-api.openserv.ai", "openserv.ai"] {
             let url = format!("https://{other}/v1/messages");
             assert_eq!(ask(&policy, "POST", &url), (Action::Deny, DEFAULT_RULE.to_owned()));
         }
@@ -428,7 +434,6 @@ rules:
             (Action::Freeze, "no-delete".to_owned())
         );
         assert_eq!(ask(&policy, "POST", "https://inference-api.openserv.ai/v1/models").1, DEFAULT_RULE);
-        assert_eq!(ask(&policy, "GET", "https://api.anthropic.com/v1/messages").1, DEFAULT_RULE);
     }
 
     #[test]
@@ -469,7 +474,10 @@ rules:
     #[test]
     fn ports_are_the_schemes_own_unless_said() {
         let policy = policy("deny");
-        assert_eq!(ask(&policy, "POST", "https://api.anthropic.com:8443/v1/messages").0, Action::Deny);
+        assert_eq!(
+            ask(&policy, "POST", "https://inference-api.openserv.ai:8443/v1/messages").0,
+            Action::Deny
+        );
         assert_eq!(ask(&policy, "GET", "https://cloudflare.com:8443/").0, Action::Allow);
         assert_eq!(ask(&policy, "GET", "https://cloudflare.com/").0, Action::Deny);
     }
@@ -501,13 +509,8 @@ rules:
     fn the_example_policy_compiles() {
         let example = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/policy.example.yaml"));
         let policy = Policy::load(example).unwrap();
-        // What scripts/demo.sh asks for, with any one of the keys.
-        for url in [
-            "https://inference-api.openserv.ai/v1/models",
-            "https://api.anthropic.com/v1/models",
-            "https://api.openai.com/v1/models",
-        ] {
-            assert_eq!(ask(&policy, "GET", url).0, Action::Allow, "{url}");
-        }
+        let models = "https://inference-api.openserv.ai/v1/models";
+        assert_eq!(ask(&policy, "GET", models).0, Action::Allow);
+        assert_eq!(ask(&policy, "DELETE", models).0, Action::Deny);
     }
 }

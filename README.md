@@ -13,7 +13,7 @@ the real key. If an agent breaks the policy, the gateway blocks the request, pau
 inspection.
 
 ```sh
-zerokeys run --policy policy.yaml --name agent-1 -- claude -p "fix the failing test"
+zerokeys run --policy policy.yaml --name agent-1 -- <your agent> "fix the failing test"
 ```
 
 Everything in this repository was built during the Virtax Holiday Hackathon.
@@ -28,7 +28,7 @@ Everything in this repository was built during the Virtax Holiday Hackathon.
 flowchart LR
   subgraph server["Virtax server"]
     subgraph vm["microVM on its own network"]
-      agent["agent<br/>ANTHROPIC_API_KEY=zerokeys-placeholder"]
+      agent["agent<br/>MY_API_KEY=zerokeys-placeholder"]
     end
     subgraph gateway["0keys gateway, a Virtax host service"]
       who["identity<br/>WhoIs, registered, lease, not frozen"] --> policy["policy<br/>host, method, path"]
@@ -40,7 +40,7 @@ flowchart LR
     freeze --> point[("forensic point")]
   end
   agent -->|"TLS, 0keys CA"| who
-  broker -->|"TLS, public CAs"| api["api.anthropic.com<br/>inference-api.openserv.ai"]
+  broker -->|"TLS, public CAs"| api["any API you add"]
   agent -.-x|"blocked by Virtax"| net["internet, public DNS"]
 ```
 
@@ -65,16 +65,16 @@ sequenceDiagram
   participant A as Agent in the VM
   participant G as 0keys gateway
   participant W as Virtax worker
-  participant U as api.anthropic.com
-  A->>G: CONNECT api.anthropic.com:443
+  participant U as Your API
+  A->>G: CONNECT api host:443
   G->>W: WhoIs(source address)
   W-->>G: machine ID
   Note over G: registered? not frozen? lease still good?
   G-->>A: 200, then TLS with a certificate for that host
-  A->>G: POST /v1/messages, x-api-key: zerokeys-placeholder
+  A->>G: request with zerokeys-placeholder
   Note over G: policy on host, method and path
   Note over G: placeholder replaced, audit event written
-  G->>U: POST /v1/messages, x-api-key: the real key
+  G->>U: request with the real key
   U-->>G: answer, streamed
   G-->>A: answer, streamed
 ```
@@ -148,8 +148,14 @@ Run these on the Virtax server.
 
 ```sh
 cargo build --release && sudo install target/release/zerokeys /usr/local/bin/
-cp policy.example.yaml policy.yaml
-export SERV_API_KEY=...   # the keys your agent needs. Only init reads them
+```
+
+Add the API your agent uses. Any API that takes its key in a header works. Give the name of the variable that holds your
+key, not the key itself:
+
+```sh
+export SERV_API_KEY=...
+zerokeys add https://inference-api.openserv.ai/v1 SERV_API_KEY
 ```
 
 Create the CA, secret store, network and VM template. The image needs `sh` and your agent, since a sandbox can only
@@ -193,25 +199,20 @@ zerokeys inspect <point-id>
 3. Direct connections that skip the gateway fail.
 4. `curl https://example.com/steal` is blocked, logged and freezes the VM.
 
-```sh
-export VIRTAX_API=... VIRTAX_API_KEY=...
-export SERV_API_KEY=...   # or ANTHROPIC_API_KEY, OPENAI_API_KEY
-scripts/demo.sh   # first run: setup, then add the gateway to cluster.toml
-scripts/demo.sh   # second run: the four checks
-```
-
-One key is enough, and the request it is used for is free. To use any other API, add it to your policy and run:
+It takes the API to use: a URL that answers `GET` with 200 only when the key is valid, and the name of the variable with
+your key. This one uses [OpenServ](https://console.openserv.ai/docs), whose list of models is free:
 
 ```sh
-POLICY=policy.yaml DEMO_KEY=MY_API_KEY DEMO_URL=https://... scripts/demo.sh
+export VIRTAX_API=... VIRTAX_API_KEY=... SERV_API_KEY=...
+scripts/demo.sh https://inference-api.openserv.ai/v1/models SERV_API_KEY   # setup, then add the gateway to cluster.toml
+scripts/demo.sh https://inference-api.openserv.ai/v1/models SERV_API_KEY   # the four checks
 ```
-
-`DEMO_URL` must answer `GET` with 200 only when the key is valid.
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
+| `zerokeys add <url> <KEY_VARIABLE>` | Allow an API in the policy, with your own key |
 | `zerokeys init --image <image>` | Set up the CA, secrets, network and VM template |
 | `zerokeys run --name <name> -- <command>` | Run a command in a new sandbox |
 | `zerokeys audit [--machine <id>] [--follow] [--json]` | Show the audit log |
@@ -245,35 +246,18 @@ applies when nothing matches.
 - Keys are never sent over plain HTTP, and `inject_credential` can't be used with `host: "*"`.
 - Ambiguous paths such as `/a/%2e%2e/b` are never allowed.
 
-### Add your own API
-
-0keys works with any HTTP API that takes its key in a header. The example policy comes with
-[OpenServ](https://console.openserv.ai/docs), Anthropic and OpenAI. To add another, name the header and the
-variable that holds the key, then allow the requests your agent needs. This is the whole entry for OpenServ:
-
-```yaml
-credentials:
-  openserv:
-    header: "Authorization"
-    prefix: "Bearer "
-    env: "SERV_API_KEY"
-
-rules:
-  - name: "allow-openserv-inference"
-    host: "inference-api.openserv.ai"
-    methods: ["POST"]
-    paths: ["/v1/chat/completions", "/v1/responses", "/v1/messages"]
-    inject_credential: "openserv"
-    action: allow
-```
-
-Set the variable, run `zerokeys init` again, and replace the gateway's entry in `cluster.toml`. In the sandbox the same
-variable holds a placeholder, so SDKs that read it work unchanged:
+### Add any API
 
 ```sh
-zerokeys run --policy policy.yaml --name agent-3 -- sh -c '
-  curl -sS https://inference-api.openserv.ai/v1/models -H "Authorization: Bearer $SERV_API_KEY"'
+zerokeys add https://inference-api.openserv.ai/v1 SERV_API_KEY
+zerokeys add https://<host>/<path> MY_API_KEY --header x-api-key --methods POST
 ```
+
+This allows the methods you give, `GET` and `POST` by default, on that path and everything below it. Keys go in
+`Authorization: Bearer` unless you give another `--header` or `--prefix`. Edit the policy to narrow it further.
+
+Then set the variable, run `zerokeys init` again and replace the gateway's entry in `cluster.toml`. In the sandbox, the
+variable holds a placeholder, so SDKs that read it work unchanged.
 
 Each `run` uses the policy it was given. The gateway only has the keys that were set when `init` ran, so run `init` again
 after adding a credential.

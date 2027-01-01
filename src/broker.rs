@@ -109,17 +109,21 @@ mod tests {
     use crate::commands::PLACEHOLDER;
     use crate::config::generated_key;
 
+    /// One key in a header of its own, one that is missing, and one that cannot be a header.
     fn specs() -> BTreeMap<String, CredentialSpec> {
-        let example = concat!(env!("CARGO_MANIFEST_DIR"), "/policy.example.yaml");
-        crate::policy::PolicySpec::load(example.as_ref()).unwrap().credentials
+        [("good", "x-api-key"), ("missing", "authorization"), ("broken", "authorization")]
+            .map(|(name, header)| {
+                let (header, prefix) = (header.to_owned(), String::new());
+                (name.to_owned(), CredentialSpec { header, prefix, env: name.to_uppercase() })
+            })
+            .into()
     }
 
-    /// Anthropic's key is good, OpenAI's is missing, and OpenServ's cannot be a header.
     fn broker(key: &str) -> Broker {
         Broker::new([
-            ("ANTHROPIC_API_KEY".to_owned(), format!("{key}\n")),
-            ("OPENAI_API_KEY".to_owned(), String::new()),
-            ("SERV_API_KEY".to_owned(), format!("{key}\n{key}")),
+            ("GOOD".to_owned(), format!("{key}\n")),
+            ("MISSING".to_owned(), String::new()),
+            ("BROKEN".to_owned(), format!("{key}\n{key}")),
         ])
     }
 
@@ -136,7 +140,7 @@ mod tests {
     fn the_guests_placeholders_are_replaced() {
         let key = generated_key();
         let mut headers = from_guest();
-        broker(&key).inject("anthropic", &specs(), &mut headers).unwrap();
+        broker(&key).inject("good", &specs(), &mut headers).unwrap();
         let all: Vec<_> = headers.get_all("x-api-key").iter().collect();
         assert_eq!(all, [key.as_str()]);
         assert!(!headers.contains_key("authorization"));
@@ -146,8 +150,8 @@ mod tests {
     #[test]
     fn a_missing_variable_is_a_failure_that_names_it_and_changes_nothing() {
         let mut headers = from_guest();
-        let failed = broker(&generated_key()).inject("openai", &specs(), &mut headers).unwrap_err();
-        assert!(failed.to_string().contains("OPENAI_API_KEY"));
+        let failed = broker(&generated_key()).inject("missing", &specs(), &mut headers).unwrap_err();
+        assert!(failed.to_string().contains("MISSING"));
         assert_eq!(headers, from_guest());
     }
 
@@ -156,12 +160,12 @@ mod tests {
         let key = generated_key();
         let broker = broker(&key);
         let mut headers = HeaderMap::new();
-        broker.inject("anthropic", &specs(), &mut headers).unwrap();
+        broker.inject("good", &specs(), &mut headers).unwrap();
         for printed in [format!("{broker:?}"), format!("{headers:?}")] {
             assert!(!printed.contains(&key));
         }
-        let failed = broker.inject("openserv", &specs(), &mut headers).unwrap_err();
-        assert_eq!(failed, BrokerError::Unsendable("openserv".to_owned()));
+        let failed = broker.inject("broken", &specs(), &mut headers).unwrap_err();
+        assert_eq!(failed, BrokerError::Unsendable("broken".to_owned()));
         assert!(!format!("{failed} {failed:?}").contains(&key));
     }
 }

@@ -20,6 +20,27 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Let sandboxes use an API: any that takes its key in a header
+    Add {
+        /// The API, such as https://api.example.com/v1. What is below this path is allowed
+        url: String,
+        /// The name of the variable that holds your key, and never the key itself
+        #[arg(value_name = "KEY_VARIABLE")]
+        variable: String,
+        /// What the policy calls it [default: the host]
+        #[arg(long)]
+        name: Option<String>,
+        /// The header the key goes in
+        #[arg(long, default_value = "Authorization")]
+        header: String,
+        /// What goes before the key [default: "Bearer " for Authorization, and nothing for others]
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long, value_delimiter = ',', default_value = "GET,POST")]
+        methods: Vec<String>,
+        #[arg(long, default_value = "policy.yaml")]
+        policy: PathBuf,
+    },
     /// Make the CA, the locked-down network and the warm template, and write the proxy's host service
     Init {
         /// The OCI image sandboxes are made from. It needs `sh`
@@ -120,6 +141,9 @@ fn variable(given: &str) -> Result<(String, String), String> {
 async fn run(cli: Cli) -> anyhow::Result<i32> {
     let home = Home::open(cli.home)?;
     match cli.command {
+        Command::Add { url, variable, name, header, prefix, methods, policy } => {
+            commands::add(&commands::Add { url, variable, name, header, prefix, methods, policy })?;
+        }
         Command::Init {
             image,
             policy,

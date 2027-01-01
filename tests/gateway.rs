@@ -149,9 +149,9 @@ async fn a_violation_cuts_the_sandbox_off_and_is_sent_to_be_frozen_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_denied_request_is_refused_and_freezes_nothing() {
     let mut gateway = Gateway::example().await;
-    let said = gateway.curl(AGENT, &["https://api.anthropic.com/v1/files"]).await;
+    let said = gateway.curl(AGENT, &["https://inference-api.openserv.ai/v1/files"]).await;
     assert_eq!(said.status, "200 403", "{}", said.err);
-    assert!(said.body.contains("deny-anthropic-other"));
+    assert!(said.body.contains("deny-openserv-other"));
     assert!(gateway.violations.try_recv().is_err());
     assert!(!gateway.registry.get(MACHINE).unwrap().registration.frozen);
 }
@@ -195,7 +195,7 @@ async fn an_identity_holds_while_it_is_renewed_and_no_longer() {
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(gateway.registry.renew(MACHINE));
     }
-    let denied = ["https://api.anthropic.com/v1/files"];
+    let denied = ["https://inference-api.openserv.ai/v1/files"];
     assert_eq!(gateway.curl(AGENT, &denied).await.status, "200 403", "known, and held to the policy");
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(gateway.curl(AGENT, &denied).await.status, "403 000", "no longer known");
@@ -205,7 +205,7 @@ async fn an_identity_holds_while_it_is_renewed_and_no_longer() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_audit_log_says_what_was_asked_and_goes_on_after_a_restart() {
     let gateway = Gateway::example().await;
-    gateway.curl(AGENT, &["-X", "POST", "https://api.anthropic.com/v1/files?limit=1"]).await;
+    gateway.curl(AGENT, &["-X", "POST", "https://inference-api.openserv.ai/v1/files?limit=1"]).await;
     let home = Home::open(Some(gateway.directory.path().join("home"))).unwrap();
     let text = std::fs::read_to_string(home.audit()).unwrap();
     let mut written: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
@@ -219,10 +219,10 @@ async fn the_audit_log_says_what_was_asked_and_goes_on_after_a_restart() {
             "machine_id": MACHINE,
             "peer_ip": AGENT,
             "method": "POST",
-            "host": "api.anthropic.com",
+            "host": "inference-api.openserv.ai",
             "path": "/v1/files",
             "decision": "deny",
-            "matched_rule": "deny-anthropic-other",
+            "matched_rule": "deny-openserv-other",
             "credential_injected": null,
             "forensic_point_id": null,
             "event": "request",
