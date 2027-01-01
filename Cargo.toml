@@ -1,0 +1,62 @@
+[package]
+name = "zerokeys"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Credential-free AI coding agent sandbox, L7 policy proxy and forensic auto-freeze gateway on Virtax microVMs"
+license = "Apache-2.0"
+repository = "https://github.com/fozagtx/0keys"
+
+[lib]
+name = "zerokeys"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zerokeys"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+async-trait = "0.1.96"
+base64 = "0.23.1"
+bytes = "1.12.2"
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+crossterm = { version = "0.29.0", default-features = false }
+dashmap = "6.2.1"
+futures-util = "0.3.34"
+globset = "0.4.22"
+http = "1.6.0"
+http-body-util = "0.1.5"
+hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["ring", "http1", "http2", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1.23", features = ["tokio", "server-auto", "client-legacy", "http1", "http2", "service", "client", "server"] }
+percent-encoding = "2.3.2"
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem", "x509-parser"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = "1.16.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+serde_yaml_ng = "0.10.0"
+thiserror = "2.0.30"
+time = "0.3"
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+tokio-stream = "0.1.19"
+tokio-util = { version = "0.7.20", features = ["codec", "io"] }
+toml = "1.2.3"
+tonic = { version = "0.14", default-features = false, features = ["transport", "codegen"] }
+tower = "0.5.3"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+virtax = "=0.1.29"
+virtax-cluster-proto = "=0.1.29"
+webpki-roots = "1.0.12"
+x509-parser = "0.18"
+
+[dev-dependencies]
+prost-types = "0.14"
+tempfile = "3.27.0"
+tokio = { version = "1.55.1", features = ["full", "test-util"] }
+virtax-control-api = "=0.1.29"
+virtax-machine = "=0.1.29"
