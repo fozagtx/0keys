@@ -101,24 +101,24 @@ impl Gateway {
     }
 }
 
-/// GitHub answers a wrong key with 401, so a 200 shows that the real one was
+/// OpenServ answers a wrong key with 401, so a 200 shows that the real one was
 /// put in the placeholder's place.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "calls the real GitHub API: needs the internet and GITHUB_TOKEN"]
-async fn github_takes_the_key_that_the_agent_never_had() {
-    let token = std::env::var("GITHUB_TOKEN").expect("set GITHUB_TOKEN");
+#[ignore = "calls the real OpenServ API: needs the internet and SERV_API_KEY"]
+async fn openserv_takes_the_key_that_the_agent_never_had() {
+    let token = std::env::var("SERV_API_KEY").expect("set SERV_API_KEY");
     let gateway = Gateway::example().await;
     let placeholder = "Authorization: Bearer zerokeys-placeholder";
     let said =
-        gateway.curl(AGENT, &["-i", "-H", placeholder, "https://api.github.com/repos/rust-lang/rust"]).await;
+        gateway.curl(AGENT, &["-i", "-H", placeholder, "https://inference-api.openserv.ai/v1/models"]).await;
     assert!(!said.body.contains(&token), "the key is in the answer");
     let log = gateway.log();
     assert_eq!(said.status, "200 200", "{}\n{}\n{log:?}", said.err, said.body);
-    assert!(said.body.contains("\"full_name\""));
+    assert!(said.body.contains("\"modelId\""));
 
     let [event] = log.as_slice() else { panic!("one request, one event: {log:?}") };
     assert_eq!(event.decision, Action::Allow);
-    assert_eq!(event.credential_injected.as_deref(), Some("github"));
+    assert_eq!(event.credential_injected.as_deref(), Some("openserv"));
     assert!(!serde_json::to_string(event).unwrap().contains(&token), "the key is in the log");
 }
 
@@ -135,7 +135,7 @@ async fn a_violation_cuts_the_sandbox_off_and_is_sent_to_be_frozen_once() {
     assert!([first, second, third].iter().any(|said| said.body == FROZEN_BODY));
 
     // What the policy allows is refused too from here on.
-    let after = gateway.curl(AGENT, &["https://api.github.com/repos/rust-lang/rust"]).await;
+    let after = gateway.curl(AGENT, &["https://inference-api.openserv.ai/v1/models"]).await;
     assert_eq!(after.status, "403 000");
     assert_eq!(gateway.log().last().unwrap().matched_rule, "machine_frozen");
 
@@ -160,7 +160,7 @@ async fn a_denied_request_is_refused_and_freezes_nothing() {
 async fn a_host_header_cannot_differ_from_the_tunnel() {
     let gateway = Gateway::example().await;
     let said = gateway
-        .curl(AGENT, &["-H", "Host: example.com", "https://api.github.com/repos/rust-lang/rust"])
+        .curl(AGENT, &["-H", "Host: example.com", "https://inference-api.openserv.ai/v1/models"])
         .await;
     assert!(said.status.starts_with("200 4"), "{} {}", said.status, said.err);
     assert!(gateway.log().iter().all(|event| event.decision != Action::Allow));
@@ -182,7 +182,7 @@ async fn an_allowed_name_that_leads_inside_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn who_is_no_registered_sandbox_gets_nothing() {
     let gateway = Gateway::example().await;
-    let said = gateway.curl("127.0.0.3", &["https://api.github.com/repos/rust-lang/rust"]).await;
+    let said = gateway.curl("127.0.0.3", &["https://inference-api.openserv.ai/v1/models"]).await;
     assert_eq!(said.status, "403 000");
     assert_eq!(gateway.log().last().unwrap().matched_rule, "unregistered_peer");
 }

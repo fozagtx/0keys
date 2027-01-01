@@ -7,6 +7,7 @@ permissions:
   contents: read
 env:
   RUST_VERSION: "1.100"
+  SERV_API_KEY: ${{ secrets.SERV_API_KEY }}
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -15,8 +16,8 @@ jobs:
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal -c clippy,rustfmt && rustup default "$RUST_VERSION"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      # The ignored test calls the real GitHub API with this job's own token.
-      - run: cargo test --locked -- --include-ignored
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - run: cargo test --locked
+      # Calls the real OpenServ API, once the repository has the secret SERV_API_KEY.
+      - if: env.SERV_API_KEY != ''
+        run: cargo test --locked --test gateway -- --ignored
       - run: cargo build --release --locked

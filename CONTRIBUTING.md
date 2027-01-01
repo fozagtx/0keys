@@ -29,8 +29,8 @@ There are no mocks. Tests run real code against real services.
 - **Unit tests** are at the bottom of each source file.
 - **Gateway tests** are in `tests/gateway.rs`. They start the gateway with `policy.example.yaml` and call through it with
   `curl`.
-- **The GitHub test** checks credential injection against the real GitHub API. CI runs it. To run it yourself, set
-  `GITHUB_TOKEN` and use `cargo test -- --include-ignored`.
+- **The OpenServ test** checks credential injection against the real OpenServ API. Set `SERV_API_KEY` and use
+  `cargo test -- --include-ignored`. CI runs it when the repository has that secret.
 - **`scripts/demo.sh`** covers everything that needs a VM: `init`, `run`, `inspect`, network isolation, pausing and
   capturing. It needs a real Virtax cluster.
 

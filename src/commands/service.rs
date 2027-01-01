@@ -70,7 +70,7 @@ mod tests {
             port: 8080,
             image: "ghcr.io/fozagtx/0keys:latest",
             store: "zerokeys",
-            secrets: &["VIRTAX_API_KEY", "GITHUB_TOKEN"],
+            secrets: &["VIRTAX_API_KEY", "SERV_API_KEY"],
             ca: authority.certificate_pem(),
             api: "127.0.0.1",
             policy: &policy(),
@@ -80,7 +80,7 @@ mod tests {
         let file: toml::Table = toml::from_str(&format!("{before}{service}")).unwrap();
         let entry = &file["cluster"]["host_services"][0];
         assert_eq!(entry["at"].as_str(), Some("10.64.255.200"));
-        assert_eq!(entry["variables"]["GITHUB_TOKEN"]["store"].as_str(), Some("zerokeys"));
+        assert_eq!(entry["variables"]["SERV_API_KEY"]["store"].as_str(), Some("zerokeys"));
         let config = serde_json::to_string(&entry["config"]).unwrap();
         let read: ServiceConfig = serde_json::from_str(&config).unwrap();
         assert_eq!(read.policy, policy());

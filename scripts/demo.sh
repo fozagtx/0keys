@@ -2,11 +2,16 @@
 # Shows, on a running Virtax cluster, the four things 0keys promises.
 #
 #   export VIRTAX_API=... VIRTAX_API_KEY=...
-#   export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, or GITHUB_TOKEN
+#   export SERV_API_KEY=...   # or ANTHROPIC_API_KEY, OPENAI_API_KEY
 #   scripts/demo.sh
 #
-# One provider's key is enough. The demo only lists models, or asks GitHub who
-# the key belongs to, which costs nothing.
+# One key is enough. The demo only lists models, which costs nothing.
+#
+# For any other API, add it to a policy of yours, and name its variable and a
+# URL that answers GET with 200 only for a valid key:
+#
+#   export MY_API_KEY=...
+#   POLICY=policy.yaml DEMO_KEY=MY_API_KEY DEMO_URL=https://... scripts/demo.sh
 #
 # Run it on the cluster's server, where the proxy's admin API can be reached.
 # The first run sets 0keys up and stops for the one step that is yours: adding
@@ -29,17 +34,23 @@ for name in VIRTAX_API VIRTAX_API_KEY; do
   [[ -n ${!name:-} ]] || failed "set $name first"
 done
 # The provider whose key is set, and a request that it answers with 200 only for a valid key.
-if [[ -n ${ANTHROPIC_API_KEY:-} ]]; then
+if [[ -n ${DEMO_KEY:-}${DEMO_URL:-} ]]; then
+  [[ ${DEMO_KEY:-} =~ ^[A-Za-z_][A-Za-z0-9_]*$ && ${DEMO_URL:-} =~ ^https://([A-Za-z0-9.-]+)[A-Za-z0-9./_?=%-]*$ ]] ||
+    failed "give both DEMO_KEY, a variable's name, and DEMO_URL, an https:// URL"
+  provider=${BASH_REMATCH[1]} credential= variable=$DEMO_KEY
+  [[ -n ${!variable:-} ]] || failed "set $variable first"
+  request="'$DEMO_URL'"
+elif [[ -n ${SERV_API_KEY:-} ]]; then
+  provider=OpenServ credential=openserv variable=SERV_API_KEY
+  request='-H "Authorization: Bearer $SERV_API_KEY" https://inference-api.openserv.ai/v1/models'
+elif [[ -n ${ANTHROPIC_API_KEY:-} ]]; then
   provider=Anthropic credential=anthropic variable=ANTHROPIC_API_KEY
   request='-H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01" https://api.anthropic.com/v1/models'
 elif [[ -n ${OPENAI_API_KEY:-} ]]; then
   provider=OpenAI credential=openai variable=OPENAI_API_KEY
   request='-H "Authorization: Bearer $OPENAI_API_KEY" https://api.openai.com/v1/models'
-elif [[ -n ${GITHUB_TOKEN:-} ]]; then
-  provider=GitHub credential=github variable=GITHUB_TOKEN
-  request='-H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user'
 else
-  failed "set one provider's key first: ANTHROPIC_API_KEY, OPENAI_API_KEY or GITHUB_TOKEN"
+  failed "set one provider's key first: SERV_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY"
 fi
 if [[ ! -x $ZEROKEYS ]]; then
   title "Building zerokeys"
@@ -66,7 +77,7 @@ sandbox() {
 
 title "1. The VM holds no secrets"
 sandbox demo-env 'env | sort' || failed "the sandbox did not run"
-for name in VIRTAX_API_KEY GITHUB_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY; do
+for name in VIRTAX_API_KEY SERV_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY "$variable"; do
   value=${!name:-}
   if [[ -n $value ]] && grep -qF -- "$value" "$work/out"; then failed "$name is in the VM"; fi
 done
@@ -79,7 +90,7 @@ sandbox demo-allowed "curl -sS -o /dev/null -w '$provider says %{http_code}\n' $
 grep -q "^$provider says 200\$" "$work/out" ||
   failed "$provider did not take the key: is $variable valid, and was it set when init ran?"
 grep -q "credential=$credential" "$work/out" || failed "the audit feed does not show the injection"
-proven "$provider took the key, and the VM only ever sent a placeholder"
+proven "$provider took the key, and the VM only ever had a placeholder"
 
 title "3. There is no way around the proxy"
 sandbox demo-direct '

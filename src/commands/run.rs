@@ -339,11 +339,11 @@ mod tests {
     #[test]
     fn a_sandbox_is_given_placeholders_and_never_a_real_key() {
         let key = crate::config::generated_key();
-        let broker = Broker::new([("GITHUB_TOKEN".to_owned(), key.clone())]);
+        let broker = Broker::new([("SERV_API_KEY".to_owned(), key.clone())]);
         let env = sandbox_environment(&policy(), &broker, &[("DEBUG".to_owned(), "1".to_owned())]).unwrap();
-        assert!(env.contains(&("GITHUB_TOKEN".to_owned(), PLACEHOLDER.to_owned())));
+        assert!(env.contains(&("SERV_API_KEY".to_owned(), PLACEHOLDER.to_owned())));
         assert!(env.contains(&("DEBUG".to_owned(), "1".to_owned())));
-        let url = ("REMOTE".to_owned(), format!("https://{key}@github.com"));
+        let url = ("REMOTE".to_owned(), format!("https://{key}@openserv.ai"));
         let error = sandbox_environment(&policy(), &broker, &[url]).unwrap_err();
         assert!(!format!("{error:#}").contains(&key));
     }

@@ -114,12 +114,12 @@ mod tests {
         crate::policy::PolicySpec::load(example.as_ref()).unwrap().credentials
     }
 
-    /// Anthropic's key is good, OpenAI's is missing, and GitHub's cannot be a header.
+    /// Anthropic's key is good, OpenAI's is missing, and OpenServ's cannot be a header.
     fn broker(key: &str) -> Broker {
         Broker::new([
             ("ANTHROPIC_API_KEY".to_owned(), format!("{key}\n")),
             ("OPENAI_API_KEY".to_owned(), String::new()),
-            ("GITHUB_TOKEN".to_owned(), format!("{key}\n{key}")),
+            ("SERV_API_KEY".to_owned(), format!("{key}\n{key}")),
         ])
     }
 
@@ -160,8 +160,8 @@ mod tests {
         for printed in [format!("{broker:?}"), format!("{headers:?}")] {
             assert!(!printed.contains(&key));
         }
-        let failed = broker.inject("github", &specs(), &mut headers).unwrap_err();
-        assert_eq!(failed, BrokerError::Unsendable("github".to_owned()));
+        let failed = broker.inject("openserv", &specs(), &mut headers).unwrap_err();
+        assert_eq!(failed, BrokerError::Unsendable("openserv".to_owned()));
         assert!(!format!("{failed} {failed:?}").contains(&key));
     }
 }

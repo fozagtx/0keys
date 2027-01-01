@@ -371,12 +371,12 @@ mod tests {
 version: 1
 default_action: {default}
 credentials:
-  github: {{ header: Authorization, prefix: "Bearer ", env: GITHUB_TOKEN }}
+  openserv: {{ header: Authorization, prefix: "Bearer ", env: SERV_API_KEY }}
 rules:
   - {{ name: messages, host: api.anthropic.com, methods: [POST], paths: [/v1/messages], action: allow }}
-  - {{ name: read, host: api.github.com, methods: [GET], paths: ["/repos/*", /user], inject_credential: github, action: allow }}
-  - {{ name: no-delete, host: api.github.com, methods: [DELETE], paths: ["/*"], action: freeze }}
-  - {{ name: raw, host: "*.githubusercontent.com", methods: ["*"], paths: ["/*"], action: allow }}
+  - {{ name: read, host: inference-api.openserv.ai, methods: [GET], paths: ["/v1/*", /models], inject_credential: openserv, action: allow }}
+  - {{ name: no-delete, host: inference-api.openserv.ai, methods: [DELETE], paths: ["/*"], action: freeze }}
+  - {{ name: wikipedia, host: "*.wikipedia.org", methods: ["*"], paths: ["/*"], action: allow }}
   - {{ name: odd-port, host: cloudflare.com, ports: [8443], methods: [get], paths: ["/*"], action: allow }}
 "#
         );
@@ -411,23 +411,23 @@ rules:
     #[test]
     fn a_wildcard_matches_below_the_name_and_not_the_name() {
         let policy = policy("deny");
-        assert_eq!(ask(&policy, "GET", "https://raw.githubusercontent.com/a").0, Action::Allow);
-        assert_eq!(ask(&policy, "GET", "https://x.raw.githubusercontent.com/a").0, Action::Allow);
-        assert_eq!(ask(&policy, "GET", "https://githubusercontent.com/a").0, Action::Deny);
-        assert_eq!(ask(&policy, "GET", "https://xgithubusercontent.com/a").0, Action::Deny);
+        assert_eq!(ask(&policy, "GET", "https://en.wikipedia.org/a").0, Action::Allow);
+        assert_eq!(ask(&policy, "GET", "https://en.m.wikipedia.org/a").0, Action::Allow);
+        assert_eq!(ask(&policy, "GET", "https://wikipedia.org/a").0, Action::Deny);
+        assert_eq!(ask(&policy, "GET", "https://xwikipedia.org/a").0, Action::Deny);
     }
 
     #[test]
     fn methods_and_paths_choose_the_first_rule_that_matches() {
         let policy = policy("deny");
-        assert_eq!(ask(&policy, "GET", "https://api.github.com/repos/rust-lang/rust/issues").1, "read");
-        assert_eq!(ask(&policy, "GET", "https://api.github.com/user").1, "read");
-        assert_eq!(ask(&policy, "GET", "https://api.github.com/users").1, DEFAULT_RULE);
+        assert_eq!(ask(&policy, "GET", "https://inference-api.openserv.ai/v1/models/issues").1, "read");
+        assert_eq!(ask(&policy, "GET", "https://inference-api.openserv.ai/models").1, "read");
+        assert_eq!(ask(&policy, "GET", "https://inference-api.openserv.ai/modelsx").1, DEFAULT_RULE);
         assert_eq!(
-            ask(&policy, "DELETE", "https://api.github.com/repos/rust-lang/rust"),
+            ask(&policy, "DELETE", "https://inference-api.openserv.ai/v1/models"),
             (Action::Freeze, "no-delete".to_owned())
         );
-        assert_eq!(ask(&policy, "POST", "https://api.github.com/repos/rust-lang/rust").1, DEFAULT_RULE);
+        assert_eq!(ask(&policy, "POST", "https://inference-api.openserv.ai/v1/models").1, DEFAULT_RULE);
         assert_eq!(ask(&policy, "GET", "https://api.anthropic.com/v1/messages").1, DEFAULT_RULE);
     }
 
@@ -444,24 +444,24 @@ rules:
         let frozen = policy("freeze");
         let open = policy("allow");
         for path in [
-            "/repos/../admin",
-            "/repos/%2e%2e/admin",
-            "/repos/..%2fadmin",
-            "/repos//x",
-            "/repos/%252e%252e/x",
-            "/repos/..;/x",
-            "/repos/a%5cb",
-            "/repos/%00",
+            "/v1/../admin",
+            "/v1/%2e%2e/admin",
+            "/v1/..%2fadmin",
+            "/v1//x",
+            "/v1/%252e%252e/x",
+            "/v1/..;/x",
+            "/v1/a%5cb",
+            "/v1/%00",
         ] {
-            let url = format!("https://api.github.com{path}");
+            let url = format!("https://inference-api.openserv.ai{path}");
             assert_eq!(ask(&frozen, "GET", &url), (Action::Freeze, "malformed_path".to_owned()), "{path}");
             assert_eq!(ask(&open, "GET", &url).0, Action::Deny, "{path}");
         }
-        // `/%75ser` is `/user` to a server that decodes, and no rule's to one that does not.
-        assert_eq!(ask(&frozen, "GET", "https://api.github.com/%75ser").1, "ambiguous_path");
+        // `/%6dodels` is `/models` to a server that decodes, and no rule's to one that does not.
+        assert_eq!(ask(&frozen, "GET", "https://inference-api.openserv.ai/%6dodels").1, "ambiguous_path");
         // An encoded slash that changes no verdict is fine: branch names and npm scopes have them.
         assert_eq!(
-            ask(&frozen, "GET", "https://api.github.com/repos/rust-lang/rust/git/heads%2Fx").0,
+            ask(&frozen, "GET", "https://inference-api.openserv.ai/v1/models/git/heads%2Fx").0,
             Action::Allow
         );
     }
@@ -476,7 +476,7 @@ rules:
 
     #[test]
     fn a_credential_is_not_injected_over_http() {
-        let asked = ask(&policy("allow"), "GET", "http://api.github.com/user");
+        let asked = ask(&policy("allow"), "GET", "http://inference-api.openserv.ai/models");
         assert_eq!(asked, (Action::Deny, "read".to_owned()));
     }
 
@@ -503,9 +503,9 @@ rules:
         let policy = Policy::load(example).unwrap();
         // What scripts/demo.sh asks for, with any one of the keys.
         for url in [
+            "https://inference-api.openserv.ai/v1/models",
             "https://api.anthropic.com/v1/models",
             "https://api.openai.com/v1/models",
-            "https://api.github.com/user",
         ] {
             assert_eq!(ask(&policy, "GET", url).0, Action::Allow, "{url}");
         }
