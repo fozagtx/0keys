@@ -1,8 +1,8 @@
 # Contributing
 
-## Setting up
+## Setup
 
-You need Rust 1.100, a C compiler and `curl`, on Linux. You do not need KVM or a Virtax cluster.
+You need Linux, Rust 1.100, a C compiler and `curl`. KVM and a Virtax cluster are not required.
 
 ```sh
 cargo test
@@ -10,46 +10,42 @@ cargo fmt
 cargo clippy --all-targets -- -D warnings
 ```
 
-CI runs these three and a release build.
+CI runs the same checks plus a release build.
 
-## Finding your way
+## Where things go
 
-The README's [technical breakdown](README.md#technical-breakdown) follows one request through the code and lists what
-each file holds. `cargo doc --open` has the rest. Start from the file the change belongs to:
+The README describes the [request path](README.md#request-path) and the [source layout](README.md#source-layout). Run
+`cargo doc --open` for API docs.
 
-- A new kind of rule or check: `src/policy.rs`. It only judges, and knows nothing of connections.
-- How requests are read or sent: `src/proxy.rs`.
-- Any call to Virtax: `src/virtax_ctrl.rs`, and nowhere else.
-- A new option or subcommand: `src/main.rs` for the command line, `src/commands/` for what it does.
+- Policy rules and checks: `src/policy.rs`
+- Request handling and forwarding: `src/proxy.rs`
+- Virtax calls: `src/virtax_ctrl.rs` only
+- CLI options: `src/main.rs`, with the implementation in `src/commands/`
 
-## The tests
+## Tests
 
-**Unit tests** are at the end of each file.
+Unit tests are at the bottom of each source file.
 
-**End-to-end tests** are in `tests/end_to_end.rs`. They run the real binary, gateway and `curl` against `tests/fake`, a
-cluster made of Virtax's own wire types. A "VM" there is a local process whose `curl` calls from an address of
-its own, so the tests see real connections, TLS and headers.
+End-to-end tests are in `tests/end_to_end.rs`. They run the real binary, gateway and `curl` against `tests/fake`, which
+implements the Virtax API with its own protobuf types. A "VM" there is a local process with its own loopback address.
 
-**The real thing** is `scripts/demo.sh`, on a Virtax cluster. Only it can show that Virtax lets nothing out past the
-gateway, or that a live machine is paused and captured. Run it when you change `src/virtax_ctrl.rs` or move to another
-Virtax version, and say in the pull request whether you did.
+These tests can't verify Virtax's network isolation or live capture. If you change `src/virtax_ctrl.rs` or the Virtax
+version, run `scripts/demo.sh` on a real cluster and mention the result in your pull request.
 
-## What a change must keep
+## Security rules
 
-1. No real credential reaches a sandbox, a log, an error message or a command's output. Secrets travel as
-   `broker::Secret`, and every `expose()` needs a reason.
-2. What cannot be judged is refused: a worker that does not answer, a tunnel that is not TLS, a path that reads two ways.
-3. What goes out is logged before it goes out.
-4. A frozen machine stays cut off, whatever else fails.
-5. Every sandbox's egress is said outright as `Egress::Nothing`. A fork left unsaid takes what its point had.
+Any change to these needs a test that fails without it:
 
-A change to one of these comes with a test that fails without it.
+1. Real credentials never reach a sandbox, log, error message or command output. Pass them as `broker::Secret`.
+2. Fail closed. If the gateway can't identify the caller or parse the request, it refuses it.
+3. Write the audit event before forwarding a request.
+4. A frozen VM stays blocked, even if pausing or capturing it fails.
+5. Always set `Egress::Nothing` explicitly. A fork otherwise inherits its point's egress rules.
 
-## Virtax versions
+## Updating Virtax
 
-The `virtax` crates are pinned to one exact version, since the fake cluster and the host service protocol follow it.
-Move all four together in `Cargo.toml`, then run the demo.
+The four `virtax` crates are pinned to the same exact version. Update them together in `Cargo.toml`, then run the demo.
 
 ## Pull requests
 
-Keep each to one thing, and say what it changes for someone who runs 0keys. Contributions are under Apache-2.0.
+Keep each pull request to one change and describe its effect for users. Contributions are licensed under Apache-2.0.

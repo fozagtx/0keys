@@ -41,7 +41,7 @@ use crate::identity::{Registry, Resolver, Sandbox};
 use crate::policy::{Action, Asked, Policy, Scheme, Verdict, normal_host};
 
 /// What a guest is told once it is frozen.
-pub const FROZEN_BODY: &str = r#"{"error":"0keys: policy violation — sandbox frozen"}"#;
+pub const FROZEN_BODY: &str = r#"{"error":"0keys: policy violation, sandbox frozen"}"#;
 
 type BoxError = Box<dyn StdError + Send + Sync>;
 /// The body of every answer.

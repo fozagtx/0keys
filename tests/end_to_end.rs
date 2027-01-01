@@ -299,7 +299,7 @@ async fn a_violation_is_blocked_and_the_sandbox_frozen_once() {
     assert_eq!(ran.code, Some(42));
     assert!(ran.err.contains("POLICY VIOLATION"));
     if let Ok(body) = std::fs::read_to_string(&body) {
-        assert_eq!(body, r#"{"error":"0keys: policy violation — sandbox frozen"}"#);
+        assert_eq!(body, r#"{"error":"0keys: policy violation, sandbox frozen"}"#);
     }
     assert!(providers.seen().is_empty(), "nothing got out after the violation");
 

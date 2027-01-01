@@ -4,66 +4,61 @@
 [![image](https://github.com/fozagtx/0keys/actions/workflows/image.yml/badge.svg?branch=main)](https://github.com/fozagtx/0keys/actions/workflows/image.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Unattended remote agents hold zero raw credentials. Every external call goes through a gateway with a short-lived,
-scoped machine identity.**
+Unattended remote agents hold zero raw credentials. Every external call goes through a gateway with a short-lived,
+scoped machine identity.
 
-0keys runs AI coding agents in [Virtax](https://github.com/boxd-sh/virtax) microVMs. An agent gets a whole machine to
-work in and can call Anthropic, OpenAI or GitHub, but the keys are never in that machine: the gateway adds them, on the
-host, to the requests a policy allows. An agent that breaks the policy is blocked, paused and captured, memory and all.
+0keys runs AI coding agents in [Virtax](https://github.com/boxd-sh/virtax) microVMs. The VM only ever sees placeholder
+API keys. All of its traffic goes through a gateway on the host, which checks each request against a policy and swaps in
+the real key. If an agent breaks the policy, the gateway blocks the request, pauses the VM and snapshots it for
+inspection.
 
 ```sh
 zerokeys run --policy policy.yaml --name agent-1 -- claude -p "fix the failing test"
 ```
 
-> **Everything in this repository was built during the Virtax Holiday Hackathon.**
+Everything in this repository was built during the Virtax Holiday Hackathon.
 
-| The promise | What makes it true | Where it is checked |
-| --- | --- | --- |
-| **Zero raw credentials** | The VM's variables hold `zerokeys-placeholder`. Real keys are in Virtax's secret store and the gateway's memory. `run --env` refuses a value that holds a real key | `an_agent_works_without_ever_holding_a_key`, demo 1 |
-| **Every external call through the gateway** | Each sandbox's network has `Egress::Nothing`. A Virtax host service is the one thing a guest can still reach, and the gateway is one | demo 3, which needs a real cluster |
-| **Short-lived** identity | An identity is a lease of 2 minutes that `zerokeys run` renews while it watches the agent. When `run` ends or dies, so does the identity | `an_identity_holds_while_the_agent_is_watched_and_no_longer` |
-| **Scoped** identity | It is good for the hosts, methods and paths of that sandbox's own policy, and nothing else | `policy::tests`, demo 2 and 4 |
-| **Machine** identity | The worker says which VM an address belongs to. The guest holds no token that could be stolen or replayed | `who_is_no_registered_sandbox_gets_nothing` |
-
-**Contents:** [Architecture](#architecture) · [Technical breakdown](#technical-breakdown) ·
-[What is new](#what-is-new) · [What you need](#what-you-need) · [Quickstart](#quickstart) · [Commands](#commands) ·
-[The policy](#the-policy) · [The audit log](#the-audit-log) · [Limits](#limits) ·
-[When something fails](#when-something-fails) · [Contributing](#contributing)
+[Architecture](#architecture) · [How it works](#how-it-works) · [Requirements](#requirements) ·
+[Quickstart](#quickstart) · [Commands](#commands) · [Policy](#policy) · [Audit log](#audit-log) ·
+[Limitations](#limitations) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
 
 ## Architecture
 
 ```mermaid
 flowchart LR
   subgraph server["Virtax server"]
-    subgraph vm["microVM, on a network of its own"]
+    subgraph vm["microVM on its own network"]
       agent["agent<br/>ANTHROPIC_API_KEY=zerokeys-placeholder"]
     end
     subgraph gateway["0keys gateway, a Virtax host service"]
       who["identity<br/>WhoIs, registered, lease, not frozen"] --> policy["policy<br/>host, method, path"]
-      policy -->|allow| broker["broker<br/>adds the real key"]
+      policy -->|allow| broker["broker<br/>injects the real key"]
       policy -->|freeze| freeze["freeze<br/>pause, then capture"]
     end
     store[("Virtax secret store")] --> broker
     policy --> log[("audit.jsonl")]
     freeze --> point[("forensic point")]
   end
-  agent -->|"TLS, trusted through the 0keys CA"| who
-  broker -->|"TLS, checked as usual"| api["api.anthropic.com<br/>api.github.com"]
-  agent -.-x|"dropped by Virtax"| net["internet, outside DNS"]
+  agent -->|"TLS, 0keys CA"| who
+  broker -->|"TLS, public CAs"| api["api.anthropic.com<br/>api.github.com"]
+  agent -.-x|"blocked by Virtax"| net["internet, public DNS"]
 ```
 
-| Virtax feature | What 0keys does with it |
+| Virtax feature | How 0keys uses it |
 | --- | --- |
-| Points and forks | `init` captures one warm machine. Every `run` is a fork of it, with its own copy of the disk |
-| Networks and egress | Every sandbox has a network to itself, with nothing let out |
-| Host services | The gateway is one, at `10.64.255.200:8080` |
-| `WhoIs` on the worker's socket | Turns a caller's address into a machine id |
-| Secret store | Holds the keys, the CA's private key and the admin token |
-| Pause, live capture | Hold a violating machine still, then keep it as a point |
+| Points and forks | `init` snapshots one warm VM. Each `run` forks it with its own copy of the disk |
+| Networks and egress rules | Each sandbox gets its own network with egress set to `Nothing` |
+| Host services | The gateway runs as one, at `10.64.255.200:8080`. It is the only thing a sandbox can reach |
+| `WhoIs` | Maps a source address to a machine ID, so the guest never has to prove who it is |
+| Secret store | Holds the provider keys, the CA private key and the admin token |
+| Pause and live capture | Freezes a VM that breaks the policy |
 
-## Technical breakdown
+Compared with handing a sandbox a short-lived token, there is no token to steal: the key depends on which VM is calling.
+Compared with killing a misbehaving sandbox, its memory and disk are kept and can be forked later.
 
-### One request, step by step
+## How it works
+
+### Request path
 
 ```mermaid
 sequenceDiagram
@@ -84,228 +79,209 @@ sequenceDiagram
   G-->>A: answer, streamed
 ```
 
-1. **Connect.** The guest's `HTTPS_PROXY` leads to the gateway. An address that is no registered machine gets `403`.
-2. **Identify.** The machine is asked of the worker, once for each connection. Its registration, freeze and lease are
-   looked at again on *every request*, so a connection kept open gains nothing.
-3. **Open the TLS.** The gateway ends the guest's TLS with a certificate made for that host by the 0keys CA, which `init`
-   made and the template trusts. HTTP/1.1 and HTTP/2 are spoken inside. What is not TLS is a violation, as it
-   cannot be judged.
-4. **Check the names.** The request's `Host` must be the host of its `CONNECT`. Otherwise a request could be judged as
-   one host and routed as another.
-5. **Judge.** The first rule that matches host, method and path decides.
-6. **Inject.** The guest's own header of that name is taken out, and the real key put in.
-7. **Record.** The audit event is written before anything is sent. It names the credential and never holds it.
-8. **Send.** The upstream's certificate is checked against the public CAs. An address that is private, loopback or
-   link-local is refused after the name is resolved, so an allowed name cannot lead to a metadata service.
+1. The guest's `HTTPS_PROXY` points to the gateway. Connections from unregistered addresses get `403`.
+2. The gateway asks the Virtax worker which machine owns the source address. It checks that the machine is registered, not
+   frozen and within its lease on every request, including on connections that are already open.
+3. It terminates TLS with a certificate signed by the 0keys CA, which the VM template trusts. HTTP/1.1 and HTTP/2 both
+   work. Tunnels that don't carry TLS count as a violation.
+4. The `Host` header must match the `CONNECT` target.
+5. The first policy rule that matches the host, method and path decides.
+6. On `allow`, the gateway removes the guest's auth header and adds the real one.
+7. It writes the audit event before sending the request. The event has the credential's name, never its value.
+8. It verifies the upstream certificate against public CAs. Private, loopback and link-local addresses are refused after
+   DNS resolution, so an allowed hostname can't be pointed at a metadata service.
 
-### The life of an identity
+### Identity
 
-| Moment | What happens |
+`zerokeys run` registers the VM's machine ID, address and policy with the gateway, which confirms the address with the
+worker. The registration is a 2-minute lease that `run` renews every 30 seconds.
+
+| Event | Result |
 | --- | --- |
-| `run` forks the sandbox | `POST /v1/machines` registers machine id, address and policy. The worker must agree that the machine has the address |
-| `run` watches | The lease is renewed every 30 seconds |
-| `run` ends | The sandbox is unregistered and removed |
-| `run` is killed, or its connection is lost | The lease ends within 2 minutes. Requests get `403`, logged as `identity_expired` |
-| A violation | The identity is frozen at once. It cannot be renewed or registered again, even after the gateway restarts |
-| The VM is removed by other means | The gateway drops it within about 30 seconds, as its address may go to another machine |
+| `run` exits | The sandbox is unregistered and deleted |
+| `run` is killed or loses its connection | The lease expires within 2 minutes, and requests get `403` (`identity_expired`) |
+| The policy is violated | The identity is frozen permanently, including across gateway restarts |
+| The VM is deleted some other way | The gateway drops it within about 30 seconds |
 
-The admin API that registers sandboxes is on the port after the gateway's. It wants a token, and refuses every caller the
-worker knows as a machine, whatever token it has.
+The admin API listens on the port above the gateway's. It requires a token and rejects any caller that is a VM.
 
-### What a freeze does
+### Freeze
 
-1. The request gets `403` with `{"error":"0keys: policy violation — sandbox frozen"}`, and is logged.
-2. The identity is frozen, so nothing more of that machine is let through.
-3. The machine is **paused**, then **captured** as `forensic-<machine>-<time>`, with the violation in the point's labels.
-   Paused first, it runs nothing between the violation and the capture.
-4. A `freeze` event with the point's id is logged, and `run` ends with exit code 42.
+1. The request gets `403` with `{"error":"0keys: policy violation, sandbox frozen"}`.
+2. The gateway blocks all further traffic from that VM.
+3. The VM is paused, then captured as `forensic-<machine>-<timestamp>`. Pausing first means nothing runs between the
+   violation and the snapshot.
+4. The point ID is logged, and `run` exits with code 42.
 
-Any number of violations at once make one freeze. A control plane that does not answer is asked again, up to six times,
-while the machine stays cut off. A machine that cannot be paused is captured running and then stopped.
+Concurrent violations cause one freeze. Failed control plane calls are retried up to six times while the VM stays blocked.
+If a VM can't be paused, it is captured while running and then stopped.
 
-### The code
+### Source layout
 
-| File | What it holds |
+| Path | Contents |
 | --- | --- |
-| [`src/proxy.rs`](src/proxy.rs) | The gateway: `CONNECT`, TLS, judging, sending on |
-| [`src/identity.rs`](src/identity.rs) | `WhoIs`, the registry of sandboxes, leases |
-| [`src/policy.rs`](src/policy.rs) | `policy.yaml`: parsing, checking, matching |
-| [`src/broker.rs`](src/broker.rs) | Real keys, and putting them into requests. The type that holds one cannot be printed |
-| [`src/freeze.rs`](src/freeze.rs) | One freeze for each machine, with retries |
-| [`src/audit.rs`](src/audit.rs) | `audit.jsonl` and the live feed |
-| [`src/admin.rs`](src/admin.rs) | The API between the CLI and the gateway |
-| [`src/virtax_ctrl.rs`](src/virtax_ctrl.rs) | Every call to Virtax: template, fork, exec, pause, capture |
-| [`src/config.rs`](src/config.rs) | `~/.zerokeys`, the CA and the certificates it signs |
-| [`src/commands/`](src/commands) | `init`, `proxy`, `run`, `audit`, `inspect`: one file for each |
-| [`tests/`](tests) | The end-to-end tests and the fake cluster they run on |
+| [`src/proxy.rs`](src/proxy.rs) | Gateway: `CONNECT`, TLS, request checks, forwarding |
+| [`src/identity.rs`](src/identity.rs) | `WhoIs` lookups, sandbox registry, leases |
+| [`src/policy.rs`](src/policy.rs) | Policy parsing, validation and matching |
+| [`src/broker.rs`](src/broker.rs) | Credential storage and injection |
+| [`src/freeze.rs`](src/freeze.rs) | Freeze deduplication and retries |
+| [`src/audit.rs`](src/audit.rs) | Audit log and live event feed |
+| [`src/admin.rs`](src/admin.rs) | API between the CLI and the gateway |
+| [`src/virtax_ctrl.rs`](src/virtax_ctrl.rs) | All Virtax SDK calls |
+| [`src/config.rs`](src/config.rs) | `~/.zerokeys`, CA and certificates |
+| [`src/commands/`](src/commands) | One file per subcommand |
+| [`tests/`](tests) | End-to-end tests and the fake Virtax cluster they use |
 
-It is one static Rust binary with no `unsafe` code of its own. The gateway is the same program, started as `zerokeys proxy`.
+## Requirements
 
-## What is new
+- Linux with KVM and kernel 6.17 or newer
+- A single-node [Virtax](https://github.com/boxd-sh/virtax) cluster, its `cluster.toml` and `virtax-install`
+- `VIRTAX_API` and `VIRTAX_API_KEY`, as used by `vx`
+- Rust 1.100 and a C compiler to build, and `jq` for the commands `inspect` prints
 
-- **Nothing to steal.** Giving a sandbox a short-lived token still gives it a token. Here the machine itself is the
-  credential, and it is worth nothing anywhere else.
-- **A violation leaves evidence.** The usual sandbox kills the process. 0keys keeps the agent's memory and disk as they
-  were, and you can fork that moment as often as you like, with no way out.
-- **Policy on HTTP, not on addresses.** `POST api.anthropic.com/v1/messages` can be allowed while every other path of
-  the same host is not.
-
-## What you need
-
-- A Linux server with KVM, kernel 6.17 or newer, and a running [Virtax](https://github.com/boxd-sh/virtax) cluster.
-  0keys is for a **single-node** cluster: on several workers, each would have a gateway and an audit log of its own.
-- `VIRTAX_API` and `VIRTAX_API_KEY` set, as for `vx`, and your `cluster.toml` with `virtax-install`.
-- Rust 1.100 and a C compiler to build. `jq` for the commands that `inspect` prints.
-- An x86-64 server for the published image. For arm64, build the `Dockerfile` there and give `init` your
-  `--proxy-image`.
-
-It is built against the `virtax` crate 0.1.29.
+The published gateway image is x86-64 only. On arm64, build the `Dockerfile` and pass your image to `init` with
+`--proxy-image`. 0keys is built against version 0.1.29 of the `virtax` crate.
 
 ## Quickstart
 
-Run all of this on the cluster's server, as the gateway's admin API is on an address of the worker.
+Run these on the Virtax server.
 
 ```sh
 cargo build --release && sudo install target/release/zerokeys /usr/local/bin/
 cp policy.example.yaml policy.yaml
-export ANTHROPIC_API_KEY=... GITHUB_TOKEN=...   # the real ones, for init alone
+export ANTHROPIC_API_KEY=... GITHUB_TOKEN=...   # only init needs these
 ```
 
-**1. Set up.** This makes the CA, the secret store, a locked-down network and the warm template.
+Create the CA, secret store, network and VM template. The image needs `sh` and your agent, since a sandbox can only
+download what the policy allows.
 
 ```sh
 zerokeys init --image docker.io/library/node:22-bookworm --policy policy.yaml
 ```
 
-The image needs `sh`, and whatever your agent needs: bake the agent in, as a sandbox can only download what the policy
-allows.
-
-**2. Start the gateway.** `init` wrote its entry for your cluster file. It holds no secrets, only their names.
+Add the gateway to your cluster. On a single node, stop or hibernate running VMs first. If you run `init` again, replace
+the existing entry instead of appending a second one.
 
 ```sh
 cat ~/.zerokeys/host-service.toml >> cluster.toml
 virtax-install up cluster.toml
 ```
 
-On a single node, stop or hibernate its machines before `up`. If you run `init` again, replace the entry rather
-than adding a second one.
-
-**3. Run an agent.** What the policy decides is shown live. `-t` gives the agent a terminal.
+Run something. Policy decisions are printed as they happen, and `-t` allocates a terminal.
 
 ```sh
 zerokeys run --policy policy.yaml --name agent-1 -- curl -sS https://api.github.com/user
 zerokeys run --policy policy.yaml --name agent-2 -t -- bash
 ```
 
-`run` has to stay up for the agent to keep its access. For an agent nobody watches, start it under `tmux`, `nohup` or
-`systemd-run` on the server.
+`run` returns the command's exit code and deletes the sandbox, or returns 42 and keeps it if it was frozen. It has to
+keep running for the agent to have access, so use `tmux` or `systemd-run` for unattended jobs.
 
-`run` ends with the command's own exit code and removes the sandbox. When the sandbox was frozen it ends with **42** and
-keeps it.
-
-**4. Look back.**
+Review what happened:
 
 ```sh
 zerokeys audit --follow
-zerokeys audit --machine <machine-id> --json
-zerokeys inspect <point-id>     # the violation, and the vx commands to fork the frozen VM offline
+zerokeys inspect <point-id>
 ```
 
-### The demo
+### Demo
 
-`scripts/demo.sh` proves four things on your cluster, and fails loudly when one does not hold:
+`scripts/demo.sh` checks four things on a real cluster and exits with an error if any fails:
 
-1. `env` in the VM shows no real key.
-2. An allowed request to GitHub succeeds, with a key the VM never had.
-3. A direct connection to an outside address, or to a name, fails.
-4. `curl https://example.com/steal` is blocked, logged, and freezes the VM into a forensic point.
+1. `env` inside the VM shows no real keys.
+2. An allowed GitHub request succeeds with an injected key.
+3. Direct connections that skip the gateway fail.
+4. `curl https://example.com/steal` is blocked, logged and freezes the VM.
 
 ```sh
 export VIRTAX_API=... VIRTAX_API_KEY=... GITHUB_TOKEN=...
-scripts/demo.sh     # sets up, and stops for step 2 above
-scripts/demo.sh     # the four proofs
+scripts/demo.sh   # first run: setup, then add the gateway to cluster.toml
+scripts/demo.sh   # second run: the four checks
 ```
 
 ## Commands
 
-| Command | What it does |
+| Command | Description |
 | --- | --- |
-| `zerokeys init --image <image>` | Makes the CA, the secret store, the network and the warm template. Writes the gateway's entry for `cluster.toml` |
-| `zerokeys run --name <name> -- <command>` | Runs a command in a fresh sandbox and shows what the policy decides |
-| `zerokeys audit [--machine <id>] [--follow] [--json]` | Shows the audit log |
-| `zerokeys inspect <point-id>` | Shows why a sandbox was frozen, and how to fork it |
-| `zerokeys proxy --listen <address>` | Serves the gateway. The Virtax worker starts this for you |
+| `zerokeys init --image <image>` | Set up the CA, secrets, network and VM template |
+| `zerokeys run --name <name> -- <command>` | Run a command in a new sandbox |
+| `zerokeys audit [--machine <id>] [--follow] [--json]` | Show the audit log |
+| `zerokeys inspect <point-id>` | Show a violation and the `vx` commands to fork the frozen VM |
+| `zerokeys proxy --listen <address>` | Run the gateway. Normally started by the Virtax worker |
 
-`--help` on each lists its options.
+Use `--help` for all options.
 
-| Variable | Read by | What it is |
+| Variable | Used by | Description |
 | --- | --- | --- |
-| `VIRTAX_API`, `VIRTAX_API_KEY` | all but `audit` | The cluster, as for `vx` |
-| What `env:` names in the policy | `init` | The real keys, put into the secret store |
-| `ZEROKEYS_HOME` | all | Where 0keys keeps its files, in place of `~/.zerokeys` |
-| `ZEROKEYS_LOG` | all | What is logged to stderr, such as `zerokeys=debug` |
+| `VIRTAX_API`, `VIRTAX_API_KEY` | all except `audit` | Virtax control API |
+| The `env` names in your policy | `init` | Provider keys to put in the secret store |
+| `ZEROKEYS_HOME` | all | Data directory, default `~/.zerokeys` |
+| `ZEROKEYS_LOG` | all | Log filter, for example `zerokeys=debug` |
 
-## The policy
+## Policy
 
-See [`policy.example.yaml`](policy.example.yaml). The first rule whose host, method and path match decides, and
-`default_action` decides the rest.
+See [`policy.example.yaml`](policy.example.yaml). Rules are checked in order and the first match wins. `default_action`
+applies when nothing matches.
 
-| Action | What happens |
+| Action | Effect |
 | --- | --- |
-| `allow` | Sent on, with the key of `inject_credential` in place of whatever the guest sent |
-| `deny` | `403`, and the agent goes on |
-| `freeze` | `403`, the machine is cut off at once, paused and captured |
+| `allow` | Forward the request, with the key from `inject_credential` if set |
+| `deny` | Return `403` |
+| `freeze` | Return `403` and freeze the VM |
 
-A host is exact or `*.example.com`. A path is a glob, and `*` in it crosses `/`. A rule may also name `ports`, and needs
-`allow_private: true` to reach a private address. A key is never sent over plain HTTP, and a policy that would send one
-to any host at all (`host: "*"`) is refused. Paths that could be read in two ways, such as `/a/%2e%2e/b`, are never allowed.
+- `host` is an exact name or a wildcard such as `*.example.com`.
+- `paths` are globs, and `*` also matches `/`.
+- `ports` is optional and defaults to the scheme's port.
+- `allow_private: true` is required to reach private addresses.
+- Keys are never sent over plain HTTP, and `inject_credential` can't be used with `host: "*"`.
+- Ambiguous paths such as `/a/%2e%2e/b` are never allowed.
 
-`run` sends its `--policy` along, and it holds for that sandbox. The gateway only has the keys `init` put in the store,
-so run `init` again when you add a credential.
+Each `run` uses the policy it was given. The gateway only has the keys that were set when `init` ran, so run `init` again
+after adding a credential.
 
-## The audit log
+## Audit log
 
-One JSON object per line, in the service's own directory: `/var/lib/virtax/services/host/zerokeys/data/audit.jsonl`.
-`zerokeys audit` reads it through the gateway.
+The log is JSON Lines at `/var/lib/virtax/services/host/zerokeys/data/audit.jsonl`. `zerokeys audit` reads it through the
+gateway.
 
 ```json
 {"timestamp":"2027-01-01T12:00:00Z","machine_id":"mch_1","peer_ip":"10.64.0.9","method":"POST","host":"api.anthropic.com","path":"/v1/messages","decision":"allow","matched_rule":"allow-anthropic-messages","credential_injected":"anthropic","forensic_point_id":null,"event":"request"}
 ```
 
-A violation makes two: the request, written before anything else happens, and then `"event":"freeze"` with the
-`forensic_point_id`. Query strings and credentials are never written.
+A violation writes two events: the blocked request, then an `"event":"freeze"` entry with the `forensic_point_id`. Query
+strings and credential values are not logged.
 
-## Limits
+## Limitations
 
-0keys has not been audited. Know these before you trust it. [SECURITY.md](SECURITY.md) has the threat model.
+0keys has not had a security audit. See [SECURITY.md](SECURITY.md) for the threat model.
 
-- **The gateway holds your Virtax API key**, as it pauses and captures machines. It is in the cluster's secret store and
-  in the gateway's memory. Give `init` a key of its own rather than your personal one.
-- **An allowed API can be misused within what is allowed.** If a rule lets an agent write to GitHub, it can write
-  secrets of your *code* there. An upstream that repeats request headers in its answer would show the agent its key.
-- **DNS lookups are refused and not logged.** Virtax's gateway answers them, so 0keys never sees them.
-- **WebSockets and other upgrades are refused**, as what goes through one cannot be judged.
-- **A program with its own list of CAs fails** rather than going around the gateway. `init` covers the system's trust store,
-  OpenSSL, curl, Python's `requests`, git and Node.
-- **An identity is checked when a request starts.** An answer that is already streaming is let finish.
-- A forensic point holds the agent's memory. Nothing of yours is in it but what the agent was given to work on.
+- The gateway holds your Virtax API key so it can pause and capture VMs. Create a separate key for it.
+- Agents can still misuse what the policy allows, for example by pushing private code to a GitHub repository they can write
+  to. An upstream that echoes request headers would reveal the key.
+- DNS lookups are blocked by Virtax, so they don't appear in the audit log.
+- WebSockets and other protocol upgrades are not supported.
+- Programs that ship their own CA list will fail. The system store, OpenSSL, curl, Python `requests`, git and Node are
+  set up by `init`.
+- The lease is checked when a request starts. A response that is already streaming will finish.
+- Multi-node clusters are not supported, because each worker would have its own gateway and log.
 
-## When something fails
+## Troubleshooting
 
-| What you see | What to do |
+| Problem | Fix |
 | --- | --- |
-| `the 0keys proxy does not answer` | Run it on the cluster's server. Check that the entry is in `cluster.toml` and that `virtax-install up` was run after. The gateway's log is `/var/lib/virtax/services/host/zerokeys/log` |
-| The gateway never starts | The image must be one the worker can fetch, and every secret the entry names must be in the store |
-| `credential ... is not set up on the host` | The key was not set when `init` ran. Set it, run `init` again, and replace the entry |
-| `the guest did not finish TLS` in the gateway's log | That program does not use the system's trust store. Give it `/usr/local/share/ca-certificates/zerokeys-ca.crt` |
-| `403` with `identity_expired` in the log | The `zerokeys run` that started the sandbox is gone |
-| An honest agent is frozen | `zerokeys audit` shows the request. Add a rule for it: `allow` if it needs it, `deny` if it does not |
+| `the 0keys proxy does not answer` | Run the command on the Virtax server. Check that the entry is in `cluster.toml` and that you ran `virtax-install up`. Gateway log: `/var/lib/virtax/services/host/zerokeys/log` |
+| The gateway doesn't start | Check that the worker can pull the image and that every secret in the entry exists |
+| `credential ... is not set up on the host` | Set the key, run `init` again and replace the `cluster.toml` entry |
+| `the guest did not finish TLS` in the gateway log | The program ignores the system CA store. Point it to `/usr/local/share/ca-certificates/zerokeys-ca.crt` |
+| `identity_expired` | The `zerokeys run` process for that sandbox has exited |
+| A legitimate agent gets frozen | Find the request with `zerokeys audit` and add an `allow` or `deny` rule for it |
 
 ## Contributing
 
-`cargo test` needs only Rust, a C compiler and `curl`: the tests bring their own cluster.
-[CONTRIBUTING.md](CONTRIBUTING.md) says how the tests are built, what they cannot show, and what a change needs. Report a
-way around the gateway as [SECURITY.md](SECURITY.md) says, and not in an issue.
+`cargo test` needs Rust, a C compiler and `curl`, but no KVM or Virtax cluster. The end-to-end tests run the real binary
+against a fake cluster, so they can't verify Virtax's network isolation. `scripts/demo.sh` covers that.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to get started and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 
